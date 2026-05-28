@@ -180,16 +180,12 @@ void updateOutputs(const uint32_t now_ms) {
     digitalWrite(sequencer::PIN_LED_STATE, LOW);  // armed / flight / deployed
   }
 
-  // OBC opto outputs:
-  //   UNARMED  → 0 / 0
-  //   ARMED    → 0 / 0  (LED distinguishes armed; opto reserved for airborne events)
-  //   FLIGHT   → 1 / 0
-  //   DEPLOYED → 1 / 1
+  // OBC opto output (single channel, GPIO45):
+  //   UNARMED / ARMED → LOW   (on ground)
+  //   FLIGHT / DEPLOYED → HIGH (airborne)
   const bool airborne = (sequencer_state == sequencer::State::FLIGHT ||
                          sequencer_state == sequencer::State::DEPLOYED);
-  digitalWrite(sequencer::PIN_OPTO_FLIGHT_OUT,     airborne ? HIGH : LOW);
-  digitalWrite(sequencer::PIN_OPTO_SEPARATION_OUT,
-               (sequencer_state == sequencer::State::DEPLOYED) ? HIGH : LOW);
+  digitalWrite(sequencer::PIN_OPTO_OUT, airborne ? HIGH : LOW);
 }
 
 }  // namespace
@@ -222,8 +218,7 @@ void sequencer::init() {
   pinMode(sequencer::PIN_LED_POWER,            OUTPUT);
   pinMode(sequencer::PIN_LED_STATE,            OUTPUT);
   pinMode(sequencer::PIN_LED_ACTUATOR,         OUTPUT);
-  pinMode(sequencer::PIN_OPTO_FLIGHT_OUT,      OUTPUT);
-  pinMode(sequencer::PIN_OPTO_SEPARATION_OUT,  OUTPUT);
+  pinMode(sequencer::PIN_OPTO_OUT, OUTPUT);
 
   // Read jack state immediately so arming is consistent at power-on.
   jack_raw_state      = readJackRemovedRaw();

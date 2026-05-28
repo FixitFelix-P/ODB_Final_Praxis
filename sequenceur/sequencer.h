@@ -11,8 +11,7 @@ constexpr uint8_t PIN_SERVO_PWM            = 21;  // Actuator servo
 constexpr uint8_t PIN_LED_POWER            = 15;  // Always ON
 constexpr uint8_t PIN_LED_STATE            = 16;  // Blinks unarmed → steady armed
 constexpr uint8_t PIN_LED_ACTUATOR         = 17;  // ON when deployed
-constexpr uint8_t PIN_OPTO_FLIGHT_OUT      = 45;  // OBC: HIGH from FLIGHT onwards
-constexpr uint8_t PIN_OPTO_SEPARATION_OUT  =  7;  // OBC: HIGH when deployed
+constexpr uint8_t PIN_OPTO_OUT             = 45;  // OBC: single opto channel, HIGH when airborne (FLIGHT/DEPLOYED)
 constexpr uint8_t PIN_I2C_SDA             =  6;
 constexpr uint8_t PIN_I2C_SCL             =  5;
 
