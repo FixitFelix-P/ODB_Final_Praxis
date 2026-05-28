@@ -157,12 +157,16 @@ void forceSeparation() {
 // ---------------------------------------------------------------------------
 
 void updateOutputs(const uint32_t now_ms) {
+  // LED wiring: anode tied to VCC, cathode to GPIO pin.
+  // LOW  = pin sinks current → LED ON.
+  // HIGH = pin at VCC, no potential difference → LED OFF.
+
   // Power LED: always ON.
-  digitalWrite(sequencer::PIN_LED_POWER, HIGH);
+  digitalWrite(sequencer::PIN_LED_POWER, LOW);
 
   // Actuator LED: ON once deployed.
   digitalWrite(sequencer::PIN_LED_ACTUATOR,
-               (sequencer_state == sequencer::State::DEPLOYED) ? HIGH : LOW);
+               (sequencer_state == sequencer::State::DEPLOYED) ? LOW : HIGH);
 
   // State LED: slow blink while unarmed, steady ON once armed.
   if (isSetupSequenceActive()) {
@@ -170,10 +174,10 @@ void updateOutputs(const uint32_t now_ms) {
       last_setup_indicator_ms = now_ms;
       setup_indicator_on      = !setup_indicator_on;
     }
-    digitalWrite(sequencer::PIN_LED_STATE, setup_indicator_on ? HIGH : LOW);
+    digitalWrite(sequencer::PIN_LED_STATE, setup_indicator_on ? LOW : HIGH);
   } else {
     setup_indicator_on = false;
-    digitalWrite(sequencer::PIN_LED_STATE, HIGH);  // armed / flight / deployed
+    digitalWrite(sequencer::PIN_LED_STATE, LOW);  // armed / flight / deployed
   }
 
   // OBC opto outputs:
