@@ -1,0 +1,1236 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>GIU — Serial Monitor</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+<style>
+  :root {
+    --bg: #0e1116;
+    --panel: #161b22;
+    --panel2: #1f252d;
+    --border: #30363d;
+    --text: #e6edf3;
+    --mute: #8b949e;
+    --accent: #58a6ff;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --err: #f85149;
+    --magenta: #d2a8ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px 16px; background: var(--panel);
+    border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 1000;
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  header .sep { flex: 1; }
+  header .pill {
+    padding: 2px 8px; border-radius: 10px; font-size: 12px;
+    background: var(--panel2); color: var(--mute);
+  }
+  header .pill.ok  { color: var(--ok);  border: 1px solid var(--ok); }
+  header .pill.err { color: var(--err); border: 1px solid var(--err); }
+  button, input, select, label {
+    font: inherit;
+  }
+  button {
+    padding: 6px 12px; border: 1px solid var(--border);
+    background: var(--panel2); color: var(--text); border-radius: 6px;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: #0d1117; border-color: var(--accent); font-weight: 600; }
+  button.danger  { border-color: var(--err); color: var(--err); }
+  input[type=number], input[type=text], select {
+    background: var(--panel2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 4px;
+    padding: 3px 6px; width: 84px;
+  }
+  input[type=file] { font-size: 12px; }
+
+  .toolbar2 {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 8px 16px; background: var(--panel);
+    border-bottom: 1px solid var(--border); color: var(--mute); font-size: 12px;
+  }
+  .toolbar2 label { display: inline-flex; align-items: center; gap: 6px; }
+  .toolbar2 .grp { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px;
+                   border: 1px solid var(--border); border-radius: 6px; background: var(--panel2); }
+
+  main {
+    display: grid; gap: 12px; padding: 12px;
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-areas:
+      "rocket  map     traj    thrust"
+      "power   power   power   power"
+      "charts  charts  charts  charts"
+      "cards   cards   cards   cards";
+    max-width: 1600px; margin: 0 auto;
+  }
+  @media (max-width: 1400px) {
+    main {
+      grid-template-columns: 1fr 1fr;
+      grid-template-areas:
+        "rocket map"
+        "traj   thrust"
+        "power  power"
+        "charts charts"
+        "cards  cards";
+    }
+  }
+  @media (max-width: 700px) {
+    main {
+      grid-template-columns: 1fr;
+      grid-template-areas: "rocket" "map" "traj" "thrust" "power" "charts" "cards";
+    }
+  }
+
+  .rocket3d  { grid-area: rocket; }
+  .mapBox    { grid-area: map; }
+  .topTraj   { grid-area: traj; }
+  .topThrust { grid-area: thrust; }
+  .batteries { grid-area: power; display: grid; gap: 12px;
+               grid-template-columns: repeat(3, 1fr); }
+  @media (max-width: 700px) { .batteries { grid-template-columns: 1fr; } }
+  .cards     { grid-area: cards; }
+  .chartsbx  { grid-area: charts; }
+  .battery .row.big-row { font-size: 13px; }
+  .battery .v.big { font-size: 22px; }
+
+  .topTraj, .topThrust {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; height: 300px; padding: 8px 12px 10px;
+    display: flex; flex-direction: column;
+  }
+  .topTraj h2, .topThrust h2 {
+    margin: 0 0 4px; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 1px; color: var(--mute);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .topTraj h2 .sub, .topThrust h2 .sub {
+    font-size: 11px; color: var(--text); text-transform: none;
+    letter-spacing: 0; font-weight: 500;
+  }
+  .topTraj canvas, .topThrust canvas { flex: 1 1 auto; height: auto !important; min-height: 0; }
+
+  .rocket3d {
+    background: linear-gradient(180deg, #0b1420 0%, #0e1116 100%);
+    border: 1px solid var(--border); border-radius: 8px;
+    height: 300px; position: relative; overflow: hidden;
+  }
+  .rocket3d canvas { height: 100% !important; }
+  .rocket3d .overlay {
+    position: absolute; top: 8px; left: 10px; pointer-events: none;
+    font: 10px ui-monospace, monospace; color: var(--mute);
+  }
+  .rocket3d .angles {
+    position: absolute; bottom: 8px; right: 10px; pointer-events: none;
+    font: 12px/1.35 ui-monospace, monospace; text-align: right;
+  }
+  .rocket3d .angles b {
+    display: inline-block; min-width: 64px;
+    font-variant-numeric: tabular-nums; color: var(--text);
+  }
+  .rocket3d .angles span { color: var(--mute); }
+  .mapBox {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; height: 300px; position: relative; overflow: hidden;
+  }
+  #map { position: absolute; inset: 0; }
+  .mapBox .offlineNote {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--mute); font: 12px ui-monospace, monospace; text-align: center; padding: 20px;
+    background: var(--panel); z-index: 5;
+  }
+  .leaflet-container { background: #0b1420 !important; }
+
+  .cards {
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px;
+  }
+  .card h2 {
+    margin: 0 0 6px; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 1px; color: var(--mute);
+  }
+  .card .row { display: flex; justify-content: space-between; gap: 8px; margin: 3px 0; }
+  .card .k { color: var(--mute); }
+  .card .v { font-variant-numeric: tabular-nums; font-weight: 500; }
+  .big { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .card.phase                { border-color: var(--border); }
+  .card.phase.s-armed        { border-color: var(--warn);    }
+  .card.phase.s-launch       { border-color: var(--accent);  box-shadow: 0 0 18px rgba(88,166,255,.25); }
+  .card.phase.s-deployed     { border-color: var(--ok);      box-shadow: 0 0 18px rgba(63,185,80,.25);  }
+  .card.phase.s-touchdown    { border-color: var(--magenta); box-shadow: 0 0 18px rgba(210,168,255,.25); }
+  .phase-state {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 20px; font-weight: 700; padding: 4px 0;
+    letter-spacing: 0.5px;
+  }
+  .phase-state .dot {
+    display: inline-block; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--mute); box-shadow: 0 0 6px var(--mute);
+  }
+  .card.phase.s-armed     .phase-state .dot,
+  .card.phase.s-armed     .phase-state { color: var(--warn);    }
+  .card.phase.s-armed     .phase-state .dot { background: var(--warn);    box-shadow: 0 0 12px var(--warn);    }
+  .card.phase.s-launch    .phase-state { color: var(--accent);  }
+  .card.phase.s-launch    .phase-state .dot { background: var(--accent);  box-shadow: 0 0 12px var(--accent);  }
+  .card.phase.s-deployed  .phase-state { color: var(--ok);      }
+  .card.phase.s-deployed  .phase-state .dot { background: var(--ok);      box-shadow: 0 0 12px var(--ok);      }
+  .card.phase.s-touchdown .phase-state { color: var(--magenta); }
+  .card.phase.s-touchdown .phase-state .dot { background: var(--magenta); box-shadow: 0 0 12px var(--magenta); }
+  .phase-bar { display: flex; gap: 3px; margin: 6px 0 8px; }
+  .phase-step {
+    flex: 1; padding: 3px 2px; text-align: center;
+    font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px;
+    background: var(--panel2); color: var(--mute);
+    border: 1px solid var(--border); border-radius: 4px;
+  }
+  .phase-step.done   { color: var(--text); border-color: var(--mute); }
+  .phase-step.active { font-weight: 700; }
+  .phase-step.active[data-p="armed"]     { color: var(--warn);    border-color: var(--warn);    }
+  .phase-step.active[data-p="launch"]    { color: var(--accent);  border-color: var(--accent);  }
+  .phase-step.active[data-p="deployed"]  { color: var(--ok);      border-color: var(--ok);      }
+  .phase-step.active[data-p="touchdown"] { color: var(--magenta); border-color: var(--magenta); }
+
+  .chartsbx {
+    display: grid; gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  }
+  .chart {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 12px 10px;
+  }
+  .chart h2 {
+    margin: 0 0 4px; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 1px; color: var(--mute);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .chart h2 .sub { font-size: 11px; color: var(--text); text-transform: none; letter-spacing: 0; font-weight: 500; }
+  canvas { display: block; width: 100%; height: 120px; }
+  .chart.tall canvas { height: 180px; }
+
+  .fix-0, .fix-1 { color: var(--err); }
+  .fix-2         { color: var(--warn); }
+  .fix-3, .fix-4, .fix-7, .fix-8 { color: var(--ok); }
+  .flags b { display: inline-block; padding: 1px 6px; margin: 1px;
+             background: var(--panel2); border: 1px solid var(--border);
+             border-radius: 10px; font-size: 11px; color: var(--mute); font-weight: 400; }
+  .flags b.on { color: var(--ok); border-color: var(--ok); }
+  .flags b.on.deploy { color: var(--warn); border-color: var(--warn); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>GIU · Serial Monitor</h1>
+  <button id="btnConnect" class="primary">Connect</button>
+  <button id="btnDisconnect" disabled>Disconnect</button>
+  <label>Baud
+    <select id="baud">
+      <option>9600</option><option>57600</option>
+      <option selected>115200</option><option>230400</option>
+      <option>460800</option><option>921600</option>
+    </select>
+  </label>
+  <span class="sep"></span>
+  <button id="btnRec">● Record CSV</button>
+  <button id="btnClearCharts">Clear charts</button>
+  <span id="status"  class="pill">disconnected</span>
+  <span id="rate"    class="pill">— fps</span>
+  <span id="frames"  class="pill">0 frames</span>
+</header>
+
+<div class="toolbar2">
+  <span class="grp">
+    <label>Sea-level P (hPa) <input id="p0" type="number" value="1013.25" step="0.01" min="800" max="1100"></label>
+  </span>
+  <span class="grp">
+    <label>Dry mass (kg) <input id="mass" type="number" value="1.000" step="0.001" min="0.001"></label>
+  </span>
+  <span class="grp">
+    <label><input id="autoZeroBaro" type="checkbox" checked> auto-zero baro alt at connect</label>
+  </span>
+  <span class="sep"></span>
+  <span class="pill" id="netStatus">net: —</span>
+</div>
+
+<main>
+  <div class="rocket3d" id="rocket3d">
+    <div class="overlay">3D attitude</div>
+    <div class="angles">
+      <div><span>Yaw&nbsp;&nbsp;</span><b id="r3dYaw">0.0°</b></div>
+      <div><span>Pitch</span><b id="r3dPit">0.0°</b></div>
+      <div><span>Roll&nbsp;</span><b id="r3dRol">0.0°</b></div>
+    </div>
+  </div>
+
+  <div class="mapBox">
+    <div id="map"></div>
+    <div id="mapOffline" class="offlineNote" style="display:none">
+      Map needs internet (Leaflet + OSM tiles).<br>
+      <a id="mapLink" target="_blank" rel="noopener" style="color:var(--accent)">open last fix on openstreetmap →</a>
+    </div>
+  </div>
+
+  <div class="topTraj">
+    <h2>Trajectory 3D (ENU, m) <span class="sub" id="trajMeta">—</span></h2>
+    <canvas id="cTraj"></canvas>
+  </div>
+
+  <div class="topThrust">
+    <h2>Thrust (N) <span class="sub" id="thrustMeta">—</span></h2>
+    <canvas id="cThrust"></canvas>
+  </div>
+
+  <section class="batteries">
+    <div class="card battery">
+      <h2>Batt 1</h2>
+      <div class="row big-row"><span class="k">V</span><span class="v big" id="ina1V">—</span></div>
+      <div class="row big-row"><span class="k">I</span><span class="v big" id="ina1I">—</span></div>
+    </div>
+    <div class="card battery">
+      <h2>Batt 2</h2>
+      <div class="row big-row"><span class="k">V</span><span class="v big" id="ina2V">—</span></div>
+      <div class="row big-row"><span class="k">I</span><span class="v big" id="ina2I">—</span></div>
+    </div>
+    <div class="card battery">
+      <h2>Reg 5V</h2>
+      <div class="row big-row"><span class="k">V</span><span class="v big" id="ina3V">—</span></div>
+      <div class="row big-row"><span class="k">I</span><span class="v big" id="ina3I">—</span></div>
+    </div>
+  </section>
+
+  <section class="cards">
+
+    <div class="card">
+      <h2>Radio</h2>
+      <div class="row"><span class="k">RSSI</span><span class="v big" id="rssi">—</span></div>
+      <div class="row"><span class="k">SNR</span> <span class="v" id="snr">—</span></div>
+      <div class="row"><span class="k">t_ms</span><span class="v" id="tms">—</span></div>
+    </div>
+
+    <div class="card">
+      <h2>GNSS</h2>
+      <div class="row"><span class="k">Fix</span><span class="v big" id="fix">—</span></div>
+      <div class="row"><span class="k">Sats</span><span class="v" id="sats">—</span></div>
+      <div class="row"><span class="k">Lat</span><span class="v" id="lat">—</span></div>
+      <div class="row"><span class="k">Lon</span><span class="v" id="lon">—</span></div>
+      <div class="row"><span class="k">Alt (GPS)</span><span class="v" id="alt">—</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Attitude</h2>
+      <div class="row"><span class="k">Yaw</span>  <span class="v big" id="yaw">—</span></div>
+      <div class="row"><span class="k">Pitch</span><span class="v big" id="pit">—</span></div>
+      <div class="row"><span class="k">Roll</span> <span class="v big" id="rol">—</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Velocity &amp; Roll rate</h2>
+      <div class="row"><span class="k">|V|</span><span class="v big" id="vmag">—</span></div>
+      <div class="row"><span class="k">ω<sub>roll</sub></span><span class="v big" id="rollRate">—</span></div>
+    </div>
+
+    <div class="card">
+      <h2>BMP390 / Altimetry</h2>
+      <div class="row"><span class="k">Temp</span><span class="v" id="temp">—</span></div>
+      <div class="row"><span class="k">Pres</span><span class="v" id="pres">—</span></div>
+      <div class="row"><span class="k">Alt baro</span><span class="v big" id="altBaro">—</span></div>
+      <div class="row"><span class="k">AGL baro</span><span class="v" id="altAGL">—</span></div>
+    </div>
+
+    <div class="card phase s-unarmed" id="phaseCard">
+      <h2>Flight Phase</h2>
+      <div class="phase-state"><span class="dot"></span><span id="phaseText">UNARMED</span></div>
+      <div class="phase-bar">
+        <div class="phase-step active" data-p="unarmed">unarmed</div>
+        <div class="phase-step"        data-p="armed">armed</div>
+        <div class="phase-step"        data-p="launch">launch</div>
+        <div class="phase-step"        data-p="deployed">deploy</div>
+        <div class="phase-step"        data-p="touchdown">touchdown</div>
+      </div>
+      <div class="row"><span class="k">armed @</span>    <span class="v" id="tArmed">—</span></div>
+      <div class="row"><span class="k">launch @</span>   <span class="v" id="tLaunch">—</span></div>
+      <div class="row"><span class="k">deploy @</span>   <span class="v" id="tDeployed">—</span></div>
+      <div class="row"><span class="k">touchdown @</span><span class="v" id="tTouchdown">—</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Flags / Status</h2>
+      <div class="flags" id="flags"></div>
+      <div class="row"><span class="k">canard</span>   <span class="v" id="canard">—</span></div>
+      <div class="row"><span class="k">airbrake</span> <span class="v" id="airbrake">—</span></div>
+      <div class="row"><span class="k">insStatus</span><span class="v" id="ins">—</span></div>
+    </div>
+
+  </section>
+
+  <section class="chartsbx">
+    <div class="chart tall">
+      <h2>Altitude (m) <span class="sub" id="altMeta">—</span></h2>
+      <canvas id="cAlt"></canvas>
+    </div>
+    <div class="chart tall">
+      <h2>Velocity |V| (m/s) <span class="sub" id="velMeta">—</span></h2>
+      <canvas id="cVel"></canvas>
+    </div>
+    <div class="chart tall">
+      <h2>Acceleration (m/s²) <span class="sub" id="accMeta">—</span></h2>
+      <canvas id="cAcc"></canvas>
+    </div>
+    <div class="chart tall">
+      <h2>Roll rate (°/s) <span class="sub" id="rollMeta">—</span></h2>
+      <canvas id="cRoll"></canvas>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+const $ = (id) => document.getElementById(id);
+
+// ════════════════════════════════════════════════════════════
+//  3D rocket (Three.js) — small attitude view
+// ════════════════════════════════════════════════════════════
+let r3d = null;
+
+// Realistic 1.75 m carbon-fibre airframe.
+// Scene units = metres. Body axis = +Y (nose up).
+function buildProceduralRocket() {
+  const rocket = new THREE.Group();
+
+  const carbon = new THREE.MeshStandardMaterial({
+    color: 0x8a8e95, metalness: 0.22, roughness: 0.42
+  });
+  const carbonNose = new THREE.MeshStandardMaterial({
+    color: 0x9aa0a8, metalness: 0.25, roughness: 0.38
+  });
+  const carbonFin = new THREE.MeshStandardMaterial({
+    color: 0x70747b, metalness: 0.20, roughness: 0.45,
+    side: THREE.DoubleSide
+  });
+  const aluminium = new THREE.MeshStandardMaterial({
+    color: 0x6a6e74, metalness: 0.85, roughness: 0.32
+  });
+  const nozzleMat = new THREE.MeshStandardMaterial({
+    color: 0x2a2018, metalness: 0.4, roughness: 0.55
+  });
+
+  // Geometry (metres)
+  const bodyR   = 0.05;   // 100 mm OD
+  const bodyLen = 1.40;
+  const noseLen = 0.35;   // total = 1.75 m
+
+  // ── Body tube ────────────────────────────────────────────
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(bodyR, bodyR, bodyLen, 96, 1),
+    carbon
+  );
+  rocket.add(body);
+
+  // ── Tangent-ogive nose cone (lathe) ──────────────────────
+  const rho = (bodyR * bodyR + noseLen * noseLen) / (2 * bodyR);
+  const ogivePts = [];
+  const seg = 32;
+  for (let i = 0; i <= seg; i++) {
+    // y = 0 is the base (r = bodyR), y = noseLen is the tip (r = 0)
+    const y = (i / seg) * noseLen;
+    const r = Math.sqrt(rho * rho - y * y) - (rho - bodyR);
+    ogivePts.push(new THREE.Vector2(Math.max(0, r), y));
+  }
+  const nose = new THREE.Mesh(new THREE.LatheGeometry(ogivePts, 96), carbonNose);
+  nose.position.y = bodyLen / 2;
+  rocket.add(nose);
+
+  // Shoulder ring (body/nose interface)
+  const shoulder = new THREE.Mesh(
+    new THREE.CylinderGeometry(bodyR * 1.01, bodyR * 1.01, 0.006, 96),
+    aluminium
+  );
+  shoulder.position.y = bodyLen / 2 - 0.003;
+  rocket.add(shoulder);
+
+  // Aft motor mount ring
+  const aft = new THREE.Mesh(
+    new THREE.CylinderGeometry(bodyR * 1.02, bodyR * 1.02, 0.012, 96),
+    aluminium
+  );
+  aft.position.y = -bodyLen / 2 + 0.006;
+  rocket.add(aft);
+
+  // Nozzle hint
+  const nozzle = new THREE.Mesh(
+    new THREE.CylinderGeometry(bodyR * 0.55, bodyR * 0.78, 0.06, 48),
+    nozzleMat
+  );
+  nozzle.position.y = -bodyLen / 2 - 0.025;
+  rocket.add(nozzle);
+
+  // ── Helper to make a swept trapezoidal fin ───────────────
+  // Local plane: X = radial outward, Y = axial (up).
+  function makeFin(rc, tc, span, sweep, thk) {
+    const s = new THREE.Shape();
+    s.moveTo(0, 0);                                  // root trailing edge
+    s.lineTo(0, rc);                                 // root leading edge
+    s.lineTo(span, rc - sweep);                      // tip leading edge
+    s.lineTo(span, rc - sweep - tc);                 // tip trailing edge
+    s.closePath();
+    const g = new THREE.ExtrudeGeometry(s, { depth: thk, bevelEnabled: false });
+    g.translate(0, 0, -thk / 2);
+    // Mild airfoil-ish taper on the tip via vertex scale not worth it here; flat fin reads fine.
+    return new THREE.Mesh(g, carbonFin);
+  }
+
+  // ── 4 main fins, 90° apart, at base ──────────────────────
+  const finRC = 0.26, finTC = 0.10, finSpan = 0.18, finSweep = 0.14, finThk = 0.005;
+  const finBottomY = -bodyLen / 2 + 0.015;
+  for (let i = 0; i < 4; i++) {
+    const g = new THREE.Group();
+    const fin = makeFin(finRC, finTC, finSpan, finSweep, finThk);
+    fin.position.set(bodyR - 0.0005, finBottomY, 0);
+    g.add(fin);
+    g.rotation.y = (i * Math.PI) / 2;
+    rocket.add(g);
+  }
+
+  // ── 2 canards under the nose, opposite sides ─────────────
+  const canRC = 0.10, canTC = 0.04, canSpan = 0.085, canSweep = 0.038, canThk = 0.0035;
+  const canTopOffset = 0.30;                          // gap below shoulder
+  const canBottomY = bodyLen / 2 - canTopOffset - canRC;
+  for (let i = 0; i < 2; i++) {
+    const g = new THREE.Group();
+    const can = makeFin(canRC, canTC, canSpan, canSweep, canThk);
+    can.position.set(bodyR - 0.0005, canBottomY, 0);
+    g.add(can);
+    g.rotation.y = i * Math.PI;                      // 0° and 180°
+    rocket.add(g);
+  }
+
+  return rocket;
+}
+
+function init3D() {
+  if (typeof THREE === 'undefined') {
+    const host = $('rocket3d');
+    const warn = document.createElement('div');
+    warn.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#f85149;font:12px monospace;text-align:center;padding:20px;';
+    warn.textContent = 'Three.js not loaded (no internet?). 3D view disabled.';
+    host.appendChild(warn);
+    return;
+  }
+  const host = $('rocket3d');
+  const w = host.clientWidth, h = host.clientHeight;
+  const scene  = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(40, w / h, 0.01, 50);
+  camera.position.set(2.1, 0.30, 2.6);
+  camera.lookAt(0, 0.15, 0);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(w, h);
+  host.appendChild(renderer.domElement);
+
+  // Carbon is dark; bump the rig a bit so the airframe doesn't go to mud.
+  scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+  const key = new THREE.DirectionalLight(0xffffff, 1.05);
+  key.position.set(3, 4, 2); scene.add(key);
+  const fill = new THREE.DirectionalLight(0x8ab4ff, 0.45);
+  fill.position.set(-2.5, 1.5, -3); scene.add(fill);
+  const rim = new THREE.DirectionalLight(0xffe0b0, 0.35);
+  rim.position.set(-1, -1, 2); scene.add(rim);
+
+  const rocket = buildProceduralRocket();
+  rocket.rotation.order = 'YXZ';
+  scene.add(rocket);
+
+  const grid = new THREE.GridHelper(2, 10, 0x30363d, 0x1f252d);
+  grid.position.y = -0.85;
+  scene.add(grid);
+
+  r3d = {
+    scene, camera, renderer, rocket, host,
+    target: { yaw: 0, pit: 0, rol: 0 }
+  };
+
+  window.addEventListener('resize', () => {
+    const w2 = host.clientWidth, h2 = host.clientHeight;
+    if (!w2 || !h2) return;
+    camera.aspect = w2 / h2;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w2, h2);
+  });
+
+  const lerp = (a, b, t) => a + (b - a) * t;
+  function animate() {
+    requestAnimationFrame(animate);
+    if (!r3d) return;
+    r3d.rocket.rotation.y = lerp(r3d.rocket.rotation.y, r3d.target.yaw, 0.25);
+    r3d.rocket.rotation.x = lerp(r3d.rocket.rotation.x, r3d.target.pit, 0.25);
+    r3d.rocket.rotation.z = lerp(r3d.rocket.rotation.z, r3d.target.rol, 0.25);
+    renderer.render(scene, camera);
+  }
+  animate();
+}
+
+function update3D(yawDeg, pitDeg, rolDeg) {
+  if (!r3d) return;
+  const D = Math.PI / 180;
+  r3d.target.yaw = -yawDeg * D;
+  r3d.target.pit =  pitDeg * D;
+  r3d.target.rol = -rolDeg * D;
+  $('r3dYaw').textContent = yawDeg.toFixed(1) + '°';
+  $('r3dPit').textContent = pitDeg.toFixed(1) + '°';
+  $('r3dRol').textContent = rolDeg.toFixed(1) + '°';
+}
+
+window.addEventListener('load', () => {
+  init3D();
+  initMap();
+  initTrajectory3D();
+});
+
+// ════════════════════════════════════════════════════════════
+//  Leaflet map
+// ════════════════════════════════════════════════════════════
+let lmap = null, lmarker = null, lpath = null, lpts = [];
+function initMap() {
+  if (typeof L === 'undefined' || !navigator.onLine) {
+    $('mapOffline').style.display = 'flex';
+    $('netStatus').textContent = 'net: offline';
+    return;
+  }
+  $('netStatus').textContent = 'net: online';
+  lmap = L.map('map', { zoomControl: true, attributionControl: false });
+  lmap.setView([46.5, 6.6], 5); // default: Switzerland-ish, replaced on first fix
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, crossOrigin: true
+  }).addTo(lmap);
+  lpath = L.polyline([], { color: '#58a6ff', weight: 2 }).addTo(lmap);
+}
+function updateMap(lat, lon) {
+  if (!lmap) return;
+  if (!lmarker) {
+    lmarker = L.circleMarker([lat, lon], {
+      radius: 6, color: '#f85149', fillColor: '#f85149', fillOpacity: 0.85, weight: 2
+    }).addTo(lmap);
+    lmap.setView([lat, lon], 16);
+  } else {
+    lmarker.setLatLng([lat, lon]);
+  }
+  lpts.push([lat, lon]);
+  if (lpts.length > 5000) lpts.shift();
+  lpath.setLatLngs(lpts);
+}
+window.addEventListener('online',  () => { $('netStatus').textContent = 'net: online';  });
+window.addEventListener('offline', () => { $('netStatus').textContent = 'net: offline'; });
+
+// ════════════════════════════════════════════════════════════
+//  3D trajectory reconstruction (ENU)
+// ════════════════════════════════════════════════════════════
+let traj3d = null;
+function initTrajectory3D() {
+  const canvas = $('cTraj');
+  const w = canvas.clientWidth, h = canvas.clientHeight || 240;
+  canvas.width = w * (window.devicePixelRatio || 1);
+  canvas.height = h * (window.devicePixelRatio || 1);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, w/h, 0.1, 50000);
+  camera.position.set(40, 40, 40);
+  camera.lookAt(0, 0, 0);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(w, h, false);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+  const dir = new THREE.DirectionalLight(0xffffff, 0.6); dir.position.set(1,2,1); scene.add(dir);
+
+  const grid = new THREE.GridHelper(200, 20, 0x30363d, 0x1f252d);
+  scene.add(grid);
+  const axes = new THREE.AxesHelper(20); scene.add(axes); // X=E (red), Y=Up (green), Z=N? — we use X=E, Y=U, Z=-N
+
+  const lineMat = new THREE.LineBasicMaterial({ color: 0x58a6ff });
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(0), 3));
+  const line = new THREE.Line(geom, lineMat);
+  scene.add(line);
+
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf85149 });
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.6, 12, 12), headMat);
+  scene.add(head);
+
+  traj3d = { scene, camera, renderer, line, head, points: [], origin: null, grid, axes };
+  window.addEventListener('resize', () => {
+    const w2 = canvas.clientWidth; const h2 = canvas.clientHeight || 240;
+    if (!w2 || !h2) return;
+    camera.aspect = w2/h2; camera.updateProjectionMatrix();
+    renderer.setSize(w2, h2, false);
+  });
+
+  function render() {
+    requestAnimationFrame(render);
+    renderer.render(scene, camera);
+  }
+  render();
+}
+
+function llaToENU(lat, lon, alt, lat0, lon0, alt0) {
+  const R = 6378137;
+  const dLat = (lat - lat0) * Math.PI / 180;
+  const dLon = (lon - lon0) * Math.PI / 180;
+  const n = dLat * R;                              // metres N
+  const e = dLon * R * Math.cos(lat0 * Math.PI / 180);
+  const u = alt - alt0;
+  return { e, n, u };
+}
+
+function pushTrajectory(lat, lon, alt) {
+  if (!traj3d) return;
+  if (!traj3d.origin) traj3d.origin = { lat, lon, alt };
+  const o = traj3d.origin;
+  const p = llaToENU(lat, lon, alt, o.lat, o.lon, o.alt);
+  traj3d.points.push(p);
+  if (traj3d.points.length > 4000) traj3d.points.shift();
+
+  const arr = new Float32Array(traj3d.points.length * 3);
+  let minE=Infinity,maxE=-Infinity,minN=Infinity,maxN=-Infinity,minU=Infinity,maxU=-Infinity;
+  for (let i = 0; i < traj3d.points.length; i++) {
+    const q = traj3d.points[i];
+    arr[i*3+0] = q.e;
+    arr[i*3+1] = q.u;
+    arr[i*3+2] = -q.n;
+    if (q.e<minE) minE=q.e; if (q.e>maxE) maxE=q.e;
+    if (q.n<minN) minN=q.n; if (q.n>maxN) maxN=q.n;
+    if (q.u<minU) minU=q.u; if (q.u>maxU) maxU=q.u;
+  }
+  const g = traj3d.line.geometry;
+  g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
+  g.computeBoundingSphere();
+
+  const last = traj3d.points[traj3d.points.length - 1];
+  traj3d.head.position.set(last.e, last.u, -last.n);
+
+  const spanX = Math.max(20, maxE - minE);
+  const spanY = Math.max(20, maxU - minU);
+  const spanZ = Math.max(20, maxN - minN);
+  const span = Math.max(spanX, spanY, spanZ);
+  const cx = (maxE + minE)/2, cy = (maxU + minU)/2, cz = -(maxN + minN)/2;
+  traj3d.camera.position.set(cx + span*1.2, cy + span*1.0, cz + span*1.2);
+  traj3d.camera.lookAt(cx, cy, cz);
+  traj3d.camera.far = Math.max(5000, span * 10);
+  traj3d.camera.updateProjectionMatrix();
+
+  $('trajMeta').textContent =
+    'pts ' + traj3d.points.length +
+    '  ΔE ' + (maxE-minE).toFixed(0) + 'm' +
+    '  ΔN ' + (maxN-minN).toFixed(0) + 'm' +
+    '  ΔU ' + (maxU-minU).toFixed(0) + 'm';
+}
+
+// ════════════════════════════════════════════════════════════
+//  Web Serial plumbing
+// ════════════════════════════════════════════════════════════
+let port = null, reader = null, keepReading = false;
+
+function setStatus(txt, cls) {
+  const s = $('status');
+  s.textContent = txt;
+  s.className = 'pill' + (cls ? ' ' + cls : '');
+}
+
+async function connect() {
+  if (!('serial' in navigator)) {
+    alert('Web Serial non supporté — utilise Chrome ou Edge.');
+    return;
+  }
+  try {
+    port = await navigator.serial.requestPort();
+    const baud = parseInt($('baud').value, 10);
+    await port.open({ baudRate: baud });
+    setStatus('connected @ ' + baud, 'ok');
+    $('btnConnect').disabled    = true;
+    $('btnDisconnect').disabled = false;
+    baroRef = null; // re-zero baro on each connect if enabled
+
+    keepReading = true;
+    const decoder = new TextDecoderStream();
+    const closeStream = port.readable.pipeTo(decoder.writable);
+    const stream = decoder.readable.getReader();
+
+    let buf = '';
+    while (keepReading) {
+      const { value, done } = await stream.read();
+      if (done) break;
+      buf += value;
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).replace(/\r$/, '');
+        buf = buf.slice(idx + 1);
+        onLine(line);
+      }
+    }
+    stream.releaseLock();
+    await closeStream.catch(() => {});
+  } catch (e) {
+    setStatus('error: ' + e.message, 'err');
+    console.error(e);
+  }
+}
+
+async function disconnect() {
+  keepReading = false;
+  try { if (port) { await port.close(); } } catch {}
+  port = null;
+  setStatus('disconnected');
+  $('btnConnect').disabled    = false;
+  $('btnDisconnect').disabled = true;
+}
+
+$('btnConnect').addEventListener('click', connect);
+$('btnDisconnect').addEventListener('click', disconnect);
+
+// ════════════════════════════════════════════════════════════
+//  Parser (matches TBeam_receiver.ino printFrame output)
+// ════════════════════════════════════════════════════════════
+const REs = {
+  frame: /^---\s*frame\s+t=(\d+)ms\s+RSSI=(-?\d+)\s+dBm\s+SNR=(-?\d+)\s+dB/,
+  flags: /^\s*flags=0x([0-9A-F]+)\s+flightFlags=0x([0-9A-F]+)\s+canard=(-?\d+)°\s+airbrake=(-?\d+)°\s+insStatus=0x([0-9A-F]+)/i,
+  bmp:   /^\s*BMP\s+temp=(-?[\d.]+)°?C?\s+pres=([\d.]+)\s+hPa/,
+  ina:   /^\s*INA\s+ch(\d)\s+([\d.]+)\s+V\s+(-?[\d.]+)\s+mA/,
+  att:   /^\s*ATT\s+Y=(-?[\d.]+)\s+P=(-?[\d.]+)\s+R=(-?[\d.]+)/,
+  gyro:  /^\s*GYRO\s+(-?[\d.]+)\s*\/\s*(-?[\d.]+)\s*\/\s*(-?[\d.]+)\s+rad\/s/,
+  gnss:  /^\s*GNSS\s+fix=\w+\((\d+)\)\s+sats=(\d+)\s+lat=(-?[\d.]+)\s+lon=(-?[\d.]+)\s+alt=(-?[\d.]+)/,
+  vel:   /^\s*VEL\s+N=(-?[\d.]+)\s+E=(-?[\d.]+)\s+D=(-?[\d.]+)/,
+  rate:  /^\[rate\]\s+(\d+)\s+frames\/s/
+};
+
+const FIXES = { 0:'NoFix', 1:'TimeOnly', 2:'2D', 3:'3D', 4:'SBAS', 7:'RTKFloat', 8:'RTKFixed' };
+const FLAG_NAMES = ['CAM1','CAM2','BZ','OPTO','INA','BMP','SD','VN'];
+const OPTO_BIT = 3;  // bit 3 of flags = opto pin low (launch connector pulled)
+
+// ════════════════════════════════════════════════════════════
+//  Time-series buffers (~last N samples)
+// ════════════════════════════════════════════════════════════
+const N_HIST = 600;
+function mkSeries(n) { return { t: [], v: [] }; }
+const sAltBaro = mkSeries(), sAltGps = mkSeries();
+const sVel    = mkSeries();
+const sAcc    = mkSeries();
+const sRoll   = mkSeries();
+const sThrust = mkSeries();
+
+function pushSeries(s, t, v) {
+  s.t.push(t); s.v.push(v);
+  if (s.t.length > N_HIST) { s.t.shift(); s.v.shift(); }
+}
+
+let frameCount = 0;
+let currentFrame = {};
+let recording = false, csvRows = [];
+
+// Derived state for accel / thrust
+let lastVelSample = null; // { t_ms, vN, vE, vD }
+let baroRef = null;       // baro altitude at boot / connect (for AGL)
+
+function pressureToAltitude(p_hPa, p0_hPa) {
+  // ISA standard atmosphere
+  return 44330.0 * (1.0 - Math.pow(p_hPa / p0_hPa, 1.0 / 5.255));
+}
+
+function onLine(line) {
+  if (!line) return;
+  let m;
+  if ((m = REs.frame.exec(line))) {
+    if (Object.keys(currentFrame).length) flushFrame();
+    currentFrame = { t: +m[1], rssi: +m[2], snr: +m[3] };
+    $('rssi').textContent = m[2] + ' dBm';
+    $('snr').textContent  = m[3] + ' dB';
+    $('tms').textContent  = m[1] + ' ms';
+    frameCount++;
+    $('frames').textContent = frameCount + ' frames';
+  } else if ((m = REs.flags.exec(line))) {
+    const fv = parseInt(m[1], 16);
+    const ff = parseInt(m[2], 16);
+    currentFrame.flags = fv; currentFrame.flightFlags = ff;
+    currentFrame.canard = +m[3]; currentFrame.airbrake = +m[4];
+    currentFrame.ins = parseInt(m[5], 16);
+    renderFlags(fv);
+    applyFlightFlags(currentFrame.t, ff);
+    $('canard').textContent   = m[3] + '°';
+    $('airbrake').textContent = m[4] + '°';
+    $('ins').textContent      = '0x' + m[5];
+  } else if ((m = REs.bmp.exec(line))) {
+    currentFrame.temp = +m[1]; currentFrame.pres = +m[2];
+    $('temp').textContent = m[1] + ' °C';
+    $('pres').textContent = m[2] + ' hPa';
+    const p0 = parseFloat($('p0').value) || 1013.25;
+    const altB = pressureToAltitude(+m[2], p0);
+    currentFrame.altBaro = altB;
+    if (baroRef === null && $('autoZeroBaro').checked) baroRef = altB;
+    const agl = baroRef === null ? altB : altB - baroRef;
+    currentFrame.altAGL = agl;
+    $('altBaro').textContent = altB.toFixed(1) + ' m';
+    $('altAGL').textContent  = agl.toFixed(1) + ' m AGL';
+    pushSeries(sAltBaro, currentFrame.t ?? performance.now(), altB);
+    drawAltitudeChart();
+  } else if ((m = REs.ina.exec(line))) {
+    const ch = +m[1];
+    currentFrame['ina'+ch+'_v'] = +m[2]; currentFrame['ina'+ch+'_a'] = +m[3];
+    const vEl = $('ina'+ch+'V'); if (vEl) vEl.textContent = (+m[2]).toFixed(3) + ' V';
+    const iEl = $('ina'+ch+'I'); if (iEl) iEl.textContent = (+m[3]).toFixed(1) + ' mA';
+  } else if ((m = REs.att.exec(line))) {
+    currentFrame.yaw = +m[1]; currentFrame.pit = +m[2]; currentFrame.rol = +m[3];
+    $('yaw').textContent = m[1] + '°';
+    $('pit').textContent = m[2] + '°';
+    $('rol').textContent = m[3] + '°';
+    update3D(+m[1], +m[2], +m[3]);
+  } else if ((m = REs.gyro.exec(line))) {
+    currentFrame.gx = +m[1]; currentFrame.gy = +m[2]; currentFrame.gz = +m[3];
+    // Roll rate ≈ gz (body Z axis), rad/s → °/s.
+    const rollDegS = (+m[3]) * 180 / Math.PI;
+    $('rollRate').textContent = rollDegS.toFixed(1) + ' °/s';
+    pushSeries(sRoll, currentFrame.t ?? performance.now(), rollDegS);
+    drawSeries($('cRoll'), sRoll, '#d2a8ff', { unit: '°/s', meta: 'rollMeta' });
+  } else if ((m = REs.gnss.exec(line))) {
+    const fix = +m[1];
+    currentFrame.fix  = fix;
+    currentFrame.sats = +m[2];
+    currentFrame.lat  = +m[3];
+    currentFrame.lon  = +m[4];
+    currentFrame.altG = +m[5];
+    const fixEl = $('fix');
+    fixEl.textContent = (FIXES[fix] || '?') + ' (' + fix + ')';
+    fixEl.className = 'v big fix-' + fix;
+    $('sats').textContent = m[2];
+    $('lat').textContent  = m[3];
+    $('lon').textContent  = m[4];
+    $('alt').textContent  = m[5] + ' m';
+    if (fix >= 2) {
+      $('mapLink').href = 'https://www.openstreetmap.org/?mlat=' + m[3] + '&mlon=' + m[4] + '#map=17/' + m[3] + '/' + m[4];
+      updateMap(+m[3], +m[4]);
+      pushTrajectory(+m[3], +m[4], +m[5]);
+    }
+    pushSeries(sAltGps, currentFrame.t ?? performance.now(), +m[5]);
+    drawAltitudeChart();
+  } else if ((m = REs.vel.exec(line))) {
+    currentFrame.vN = +m[1]; currentFrame.vE = +m[2]; currentFrame.vD = +m[3];
+    const vmag = Math.hypot(+m[1], +m[2], +m[3]);
+    currentFrame.vmag = vmag;
+    $('vmag').textContent = vmag.toFixed(2) + ' m/s';
+    const tSample = currentFrame.t ?? performance.now();
+    pushSeries(sVel, tSample, vmag);
+    drawSeries($('cVel'), sVel, '#3fb950', { unit: 'm/s', meta: 'velMeta' });
+
+    // Acceleration from velocity derivative
+    if (lastVelSample && tSample > lastVelSample.t_ms) {
+      const dt = (tSample - lastVelSample.t_ms) / 1000.0;
+      if (dt > 0.001 && dt < 5.0) {
+        const dvN = (+m[1]) - lastVelSample.vN;
+        const dvE = (+m[2]) - lastVelSample.vE;
+        const dvD = (+m[3]) - lastVelSample.vD;
+        const ax = dvN / dt, ay = dvE / dt, az = dvD / dt;
+        const amag = Math.hypot(ax, ay, az);
+        currentFrame.accMag = amag;
+        currentFrame.accVert = -az; // up positive (D is down)
+        pushSeries(sAcc, tSample, amag);
+        drawSeries($('cAcc'), sAcc, '#d29922', { unit: 'm/s²', meta: 'accMeta' });
+
+        const mass = parseFloat($('mass').value) || 0;
+        if (mass > 0) {
+          // Net force magnitude: F = m * |a|. During powered ascent this approximates
+          // motor thrust minus drag/gravity component along the flight vector.
+          const F = mass * amag;
+          currentFrame.thrust = F;
+          pushSeries(sThrust, tSample, F);
+          drawSeries($('cThrust'), sThrust, '#f85149', { unit: 'N', meta: 'thrustMeta' });
+        }
+      }
+    }
+    lastVelSample = { t_ms: tSample, vN: +m[1], vE: +m[2], vD: +m[3] };
+
+    // Flight-phase detection
+    detectLaunch(tSample, currentFrame.accVert, vmag);
+    detectTouchdown(tSample, vmag, currentFrame.altAGL);
+  } else if ((m = REs.rate.exec(line))) {
+    $('rate').textContent = m[1] + ' fps';
+  }
+}
+
+function flushFrame() {
+  if (recording && currentFrame.t !== undefined) {
+    csvRows.push(currentFrame);
+  }
+}
+
+// ── flight-phase state machine ──────────────────────────────
+// Linear forward-only transitions:
+//   UNARMED → (manual Arm) → ARMED → (launch detect) → LAUNCH
+//          → (deploy flag)  → DEPLOYED → (velocity quiet ≥ 3 s) → TOUCHDOWN
+// Manual Reset rewinds to UNARMED.
+const PHASE_ORDER = ['unarmed','armed','launch','deployed','touchdown'];
+let flightPhase = 'unarmed';
+let phaseTimes = { armed: null, launch: null, deployed: null, touchdown: null };
+let touchdownStartMs = null;
+
+// Launch thresholds (tune as needed for your motor / vehicle)
+const LAUNCH_ACC = 12;   // m/s² vertical accel
+const LAUNCH_VEL = 10;   // m/s velocity magnitude
+// Touchdown thresholds
+const TD_VEL     = 2;    // m/s
+const TD_AGL     = 50;   // m around zero
+const TD_QUIET_MS = 3000;
+
+function setPhase(p, t_ms) {
+  const cur = PHASE_ORDER.indexOf(flightPhase);
+  const nxt = PHASE_ORDER.indexOf(p);
+  if (nxt <= cur) return; // forward only
+  flightPhase = p;
+  if (p !== 'unarmed' && phaseTimes[p] == null) phaseTimes[p] = (t_ms != null ? t_ms : null);
+  renderPhase();
+}
+
+function resetPhase() {
+  flightPhase = 'unarmed';
+  phaseTimes = { armed: null, launch: null, deployed: null, touchdown: null };
+  touchdownStartMs = null;
+  renderPhase();
+}
+
+function renderPhase() {
+  const card = $('phaseCard');
+  for (const c of ['s-unarmed','s-armed','s-launch','s-deployed','s-touchdown']) card.classList.remove(c);
+  card.classList.add('s-' + flightPhase);
+  $('phaseText').textContent = flightPhase.toUpperCase();
+  const idx = PHASE_ORDER.indexOf(flightPhase);
+  for (const step of card.querySelectorAll('.phase-step')) {
+    const i = PHASE_ORDER.indexOf(step.dataset.p);
+    step.classList.toggle('active', i === idx);
+    step.classList.toggle('done',   i < idx);
+  }
+  const fmt = (t) => t != null ? t + ' ms' : '—';
+  $('tArmed').textContent     = fmt(phaseTimes.armed);
+  $('tLaunch').textContent    = fmt(phaseTimes.launch);
+  $('tDeployed').textContent  = fmt(phaseTimes.deployed);
+  $('tTouchdown').textContent = fmt(phaseTimes.touchdown);
+}
+
+// Primary flight-phase source: firmware flightFlags byte
+// b0=unarmed b1=armed b2=flight b3=parachute b4=touchdown
+function applyFlightFlags(t_ms, ff) {
+  if ((ff >> 4) & 1) { setPhase('touchdown', t_ms); return; }
+  if ((ff >> 3) & 1) { setPhase('deployed',  t_ms); return; }
+  if ((ff >> 2) & 1) { setPhase('launch',    t_ms); return; }
+  if ((ff >> 1) & 1) { setPhase('armed',     t_ms); }
+}
+
+// Heuristic fallbacks (used when flightFlags isn't available)
+function detectLaunch(t_ms, accVert, velMag) {
+  if (flightPhase !== 'armed') return;
+  if ((accVert != null && accVert > LAUNCH_ACC) || (velMag != null && velMag > LAUNCH_VEL)) {
+    setPhase('launch', t_ms);
+  }
+}
+// detectDeploy removed — deployment state now comes from firmware flightFlags via applyFlightFlags()
+function detectTouchdown(t_ms, velMag, altAGL) {
+  if (flightPhase !== 'deployed') return;
+  const altQuiet = (altAGL == null) || Math.abs(altAGL) < TD_AGL;
+  if (velMag < TD_VEL && altQuiet) {
+    if (touchdownStartMs == null) touchdownStartMs = t_ms;
+    else if (t_ms - touchdownStartMs > TD_QUIET_MS) setPhase('touchdown', t_ms);
+  } else {
+    touchdownStartMs = null;
+  }
+}
+
+function renderFlags(fv) {
+  const el = $('flags');
+  el.innerHTML = '';
+  for (let i = 0; i < 8; i++) {
+    const b = document.createElement('b');
+    b.textContent = FLAG_NAMES[i];
+    if (fv & (1 << i)) {
+      b.classList.add('on');
+      if (i === OPTO_BIT) b.classList.add('deploy');
+    }
+    el.appendChild(b);
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+//  Time-series chart (canvas)
+// ════════════════════════════════════════════════════════════
+function drawSeries(canvas, series, color, opts) {
+  opts = opts || {};
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const xs = series.t, ys = series.v;
+  if (xs.length < 2) return;
+  let yMin = Infinity, yMax = -Infinity;
+  for (const v of ys) { if (Number.isFinite(v)) { if (v<yMin) yMin=v; if (v>yMax) yMax=v; } }
+  if (yMax - yMin < 1e-6) { yMin -= 1; yMax += 1; }
+  const xMin = xs[0], xMax = xs[xs.length - 1];
+  const padL = 36, padR = 6, padT = 6, padB = 14;
+
+  // grid baseline
+  ctx.strokeStyle = '#22282f'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT); ctx.lineTo(padL, h - padB);
+  ctx.lineTo(w - padR, h - padB); ctx.stroke();
+
+  // line
+  ctx.strokeStyle = color; ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  const xSpan = Math.max(1, xMax - xMin);
+  const ySpan = yMax - yMin;
+  for (let i = 0; i < xs.length; i++) {
+    const x = padL + ((xs[i] - xMin) / xSpan) * (w - padL - padR);
+    let yn = opts.inverted ? ((ys[i] - yMin) / ySpan) : (1 - (ys[i] - yMin) / ySpan);
+    const y = padT + yn * (h - padT - padB);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // labels
+  ctx.fillStyle = '#8b949e'; ctx.font = '10px ui-monospace, monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(yMax.toFixed(2), padL - 4, padT + 8);
+  ctx.fillText(yMin.toFixed(2), padL - 4, h - padB - 1);
+  const cur = ys[ys.length - 1];
+
+  if (opts.meta && $(opts.meta)) {
+    const cur2 = (typeof cur === 'number') ? cur.toFixed(2) : '—';
+    $(opts.meta).textContent = 'cur ' + cur2 + (opts.unit ? ' ' + opts.unit : '')
+      + '   min ' + yMin.toFixed(2) + '   max ' + yMax.toFixed(2);
+  }
+}
+
+function drawAltitudeChart() {
+  // Combined: baro (orange) + GPS (cyan)
+  const canvas = $('cAlt');
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const all = [...sAltBaro.v, ...sAltGps.v].filter(Number.isFinite);
+  if (all.length < 2) return;
+  let yMin = Math.min(...all), yMax = Math.max(...all);
+  if (yMax - yMin < 1) { yMin -= 1; yMax += 1; }
+  const xMin = Math.min(sAltBaro.t[0] ?? Infinity, sAltGps.t[0] ?? Infinity);
+  const xMax = Math.max(sAltBaro.t[sAltBaro.t.length-1] ?? -Infinity, sAltGps.t[sAltGps.t.length-1] ?? -Infinity);
+  const padL = 40, padR = 6, padT = 8, padB = 14;
+
+  ctx.strokeStyle = '#22282f'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT); ctx.lineTo(padL, h - padB);
+  ctx.lineTo(w - padR, h - padB); ctx.stroke();
+
+  function drawLine(series, color) {
+    if (series.t.length < 2) return;
+    ctx.strokeStyle = color; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    const xSpan = Math.max(1, xMax - xMin);
+    const ySpan = yMax - yMin;
+    for (let i = 0; i < series.t.length; i++) {
+      const x = padL + ((series.t[i] - xMin) / xSpan) * (w - padL - padR);
+      const y = padT + (1 - (series.v[i] - yMin) / ySpan) * (h - padT - padB);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  drawLine(sAltBaro, '#d29922'); // baro
+  drawLine(sAltGps,  '#58a6ff'); // GPS
+
+  ctx.fillStyle = '#8b949e'; ctx.font = '10px ui-monospace, monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(yMax.toFixed(1), padL - 4, padT + 8);
+  ctx.fillText(yMin.toFixed(1), padL - 4, h - padB - 1);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#d29922'; ctx.fillText('● baro', padL + 4, padT + 8);
+  ctx.fillStyle = '#58a6ff'; ctx.fillText('● GPS',  padL + 4, padT + 20);
+
+  const curB = sAltBaro.v[sAltBaro.v.length-1];
+  const curG = sAltGps.v[sAltGps.v.length-1];
+  $('altMeta').textContent =
+    (curB != null ? 'baro ' + curB.toFixed(1) + 'm  ' : '') +
+    (curG != null ? 'gps '  + curG.toFixed(1) + 'm'  : '');
+}
+
+// ════════════════════════════════════════════════════════════
+//  Controls: clear charts, CSV recording
+// ════════════════════════════════════════════════════════════
+$('btnClearCharts').addEventListener('click', () => {
+  for (const s of [sAltBaro, sAltGps, sVel, sAcc, sRoll, sThrust]) { s.t.length = 0; s.v.length = 0; }
+  lastVelSample = null;
+  baroRef = null;
+  for (const id of ['cAlt','cVel','cAcc','cRoll','cThrust']) {
+    const c = $(id); if (!c) continue;
+    const ctx = c.getContext('2d'); ctx.clearRect(0,0,c.width,c.height);
+  }
+  // Trajectory + map: also reset
+  if (traj3d) {
+    traj3d.points.length = 0; traj3d.origin = null;
+    const g = traj3d.line.geometry;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(0), 3));
+  }
+  if (lpath) { lpts.length = 0; lpath.setLatLngs([]); }
+  resetPhase();
+});
+
+window.addEventListener('load', renderPhase);
+
+$('btnRec').addEventListener('click', () => {
+  if (!recording) {
+    recording = true; csvRows = [];
+    $('btnRec').textContent = '■ Stop & Save';
+    $('btnRec').classList.add('danger');
+  } else {
+    recording = false;
+    $('btnRec').textContent = '● Record CSV';
+    $('btnRec').classList.remove('danger');
+    if (!csvRows.length) return;
+    const keys = [
+      't','rssi','snr','flags','flightFlags','canard','airbrake','ins',
+      'temp','pres','altBaro','altAGL',
+      'ina1_v','ina1_a','ina2_v','ina2_a','ina3_v','ina3_a',
+      'yaw','pit','rol','gx','gy','gz',
+      'fix','sats','lat','lon','altG',
+      'vN','vE','vD','vmag','accMag','accVert','thrust'
+    ];
+    const lines = [keys.join(',')];
+    for (const r of csvRows) {
+      lines.push(keys.map(k => r[k] !== undefined ? r[k] : '').join(','));
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'giu-' + new Date().toISOString().replace(/[:.]/g, '-') + '.csv';
+    a.click();
+  }
+});
+</script>
+</body>
+</html>

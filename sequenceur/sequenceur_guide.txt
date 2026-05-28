@@ -1,0 +1,122 @@
+Sequencer (ESP32) — Usage & Hardware Guide
+==========================================
+
+Overview
+--------
+This sequencer firmware is built for an ESP32 dev board. The C++ code in
+`sequencer.cpp` acts like a library, and `sequenceur.ino` calls
+`sequencer::init()` and `sequencer::tick()`.
+
+Main behaviors (high level)
+---------------------------
+1) Power ON:
+   - Power LED is ON.
+   - Armed LED blinks slowly and the buzzer beeps in sync (setup mode).
+
+2) Setup / Arming sequence:
+   - The jack starts OUT (input HIGH).
+   - When the jack is inserted (input LOW), the servo goes to LOCK (door closed)
+     and the system becomes ARMED.
+   - Armed LED becomes steady ON.
+
+3) Launch detection:
+   - The next jack removal (LOW -> HIGH) starts FLIGHT.
+
+4) Separation:
+   - Pressure-based detection is only considered from T1 up to Tnominal.
+   - If no valid pressure trigger occurs by Tnominal, separation is commanded at
+     Tnominal.
+   - If the software still has not marked separation as commanded, T2 is a hard
+     fallback that forces the deploy command.
+   - Actuator LED turns ON when separation is commanded.
+
+5) Opto outputs:
+   - FLIGHT opto = HIGH only when ARMED (not during setup).
+   - SEPARATION opto = HIGH when separation is commanded.
+   - If both opto outputs share the same GPIO, that line is driven HIGH when
+     either logical output is HIGH.
+
+Dependencies (Arduino)
+----------------------
+Install these libraries in the Arduino IDE / PlatformIO:
+1) ESP32 board support (Espressif)
+2) ESP32Servo
+3) Adafruit BMP3XX
+   - This also pulls Adafruit BusIO
+4) EEPROM (built-in for ESP32 core)
+5) Wire (built-in)
+
+Hardware requirements
+---------------------
+- ESP32 dev board
+- Adafruit BMP390 breakout (I2C)
+- Servo (door/actuator)
+- Jack detect input (with proper level shifting/opto if needed)
+- 3 LEDs + resistors:
+  - Power LED (always on)
+  - Armed LED (blinks in setup, steady when armed)
+  - Actuator LED (on when separation commanded)
+- Buzzer (active high, digital on/off)
+- Stable power supply for ESP32 + servo (servo should have its own supply)
+- Common ground between ESP32, BMP390, servo, optos, LEDs, buzzer
+
+Pin assignment
+--------------
+Edit the following in `sequencer.h` to match your wiring:
+- PIN_JACK_DETECT_IN
+- PIN_SERVO_PWM
+- PIN_LED_POWER
+- PIN_LED_STATE
+- PIN_LED_ACTUATOR
+- PIN_OPTO_FLIGHT_OUT
+- PIN_OPTO_SEPARATION_OUT
+- PIN_BUZZER_OUT
+- PIN_I2C_SDA, PIN_I2C_SCL
+
+Timing and behavior constants
+-----------------------------
+Edit these in `sequencer.h`:
+- SETUP_INDICATOR_PERIOD_MS  (LED/buzzer blink rate)
+- SEPARATION_T_MS            (Tnominal automatic separation time)
+- WINDOW_T1_MS / WINDOW_T2_MS (early and late limits around Tnominal)
+- APOGEE_TRIGGER_RISE_PA
+- APOGEE_CONFIRM_COUNT
+- SERVO_LOCK_DEG / SERVO_DEPLOY_DEG
+
+I2C and BMP390 setup
+--------------------
+The code uses:
+Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+bmp.begin_I2C(BMP390_I2C_ADDRESS);
+
+Make sure:
+- The BMP390 address (0x77 or 0x76) matches your board.
+- I2C lines have proper pull-ups (many breakout boards include them).
+- The BMP390 is the only I2C peripheral used by this sketch.
+
+EEPROM logging (ESP32 note)
+---------------------------
+The firmware logs state flags to EEPROM addresses.
+On ESP32, EEPROM persistence requires:
+  EEPROM.begin(size) once at startup, and
+  EEPROM.commit() after updates.
+
+The current code performs begin/commit. In the current configuration,
+logs are cleared at boot (`EEPROM_CLEAR_ON_BOOT = true`). Set
+`EEPROM_CLEAR_ON_BOOT` to `false` if you want logs to persist across
+power cycles.
+
+Upload steps
+------------
+1) Open `sequenceur/sequenceur.ino` in Arduino IDE.
+2) Select your ESP32 board and port.
+3) Install the libraries listed above.
+4) Edit pins/constants in `sequencer.h`.
+5) Upload.
+
+Safety notes
+------------
+- The servo position at boot follows the jack state:
+  - Jack OUT (input HIGH): servo stays at DEPLOY/open.
+  - Jack IN (input LOW): servo moves to LOCK/closed and the unit arms.
+- Verify all outputs on the bench before flight.

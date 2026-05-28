@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "serial-monitor",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "7654", "--directory", "/Users/felixpobeda/Desktop/GIU_firmware"],
+      "port": 7654
+    }
+  ]
+}
