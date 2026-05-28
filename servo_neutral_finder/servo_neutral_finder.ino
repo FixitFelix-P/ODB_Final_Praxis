@@ -12,20 +12,19 @@
 //   -          — step down 10 µs (hold mode)
 //   ?          — print current status
 
-#include <ESP32Servo.h>
+#include <Servo.h>  // standard library — works on Teensy, Arduino, etc.
 
 // --- Hardware ---
-constexpr uint8_t  SERVO_PIN   = 21;   // same as PIN_SERVO_PWM in sequencer.h
-constexpr uint16_t PWM_FREQ_HZ = 50;
-constexpr uint16_t ABS_MIN_US  = 500;
-constexpr uint16_t ABS_MAX_US  = 2400;
-constexpr uint16_t STEP_US     = 10;   // µs per +/- manual step
+constexpr uint8_t  SERVO_PIN  = 6;    // change to whichever pin your Teensy uses
+constexpr uint16_t ABS_MIN_US = 900; // ouvert 
+constexpr uint16_t ABS_MAX_US  = 2100; //fermé  
+constexpr uint16_t STEP_US     = 20;   // µs per +/- manual step
 
 // --- Sweep timing ---
 // Loop ticks every TICK_MS.  sweep_step_us advances per tick.
-// Default: 1 Hz sweep → traverse full range in 1 s.
-constexpr uint32_t TICK_MS           = 10;   // 100 Hz loop → smooth motion
-constexpr float    DEFAULT_SWEEP_HZ  = 1.0f;
+// Default: 0.1 Hz → one full sweep every 10 s (very slow, easy to observe).
+constexpr uint32_t TICK_MS           = 20;     // 50 Hz ticks → smooth motion
+constexpr float    DEFAULT_SWEEP_HZ  = 0.5f;
 
 Servo servo;
 
@@ -33,6 +32,7 @@ uint16_t sweep_min     = ABS_MIN_US;
 uint16_t sweep_max     = ABS_MAX_US;
 uint16_t current_us    = (ABS_MIN_US + ABS_MAX_US) / 2;
 uint16_t sweep_step_us = 0;  // set in setup()
+float    current_hz    = DEFAULT_SWEEP_HZ;
 bool     sweeping      = true;
 bool     dir_up        = true;
 
@@ -40,7 +40,8 @@ bool     dir_up        = true;
 
 static void computeStep(float hz) {
   // µs to advance per TICK_MS so the full range is traversed in 1/hz seconds
-  float range = sweep_max - sweep_min;
+  current_hz    = hz;
+  float range   = sweep_max - sweep_min;
   float ticks_per_sweep = (1000.0f / hz) / TICK_MS;
   sweep_step_us = max(1U, (uint32_t)(range / ticks_per_sweep));
 }
@@ -142,7 +143,6 @@ void setup() {
   Serial.begin(115200);
   delay(500);
 
-  servo.setPeriodHertz(PWM_FREQ_HZ);
   servo.attach(SERVO_PIN, ABS_MIN_US, ABS_MAX_US);
   servo.writeMicroseconds(current_us);
 
@@ -179,6 +179,7 @@ void loop() {
   }
 
   servo.writeMicroseconds(current_us);
-  Serial.print("pos_us=");
-  Serial.println(current_us);
+  Serial.print("pos_us="); Serial.print(current_us);
+  Serial.print("  freq=");  Serial.print(current_hz, 2);
+  Serial.println(" Hz");
 }

@@ -42,6 +42,74 @@ constexpr uint8_t  kFlagClear   = 0U;
 constexpr uint8_t  kEepromBlank = 0xFFU;
 
 // ---------------------------------------------------------------------------
+// LED helpers (polarity-aware)
+// ---------------------------------------------------------------------------
+
+inline uint8_t ledLevel(const bool on) {
+  return sequencer::LED_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW);
+}
+
+inline void setLed(const uint8_t pin, const bool on) {
+  digitalWrite(pin, ledLevel(on));
+}
+
+void allLedsOff() {
+  setLed(sequencer::PIN_LED_POWER,    false);
+  setLed(sequencer::PIN_LED_STATE,    false);
+  setLed(sequencer::PIN_LED_ACTUATOR, false);
+}
+
+// Walks each LED individually so wiring/polarity can be verified visually.
+// Sequence: power → state → actuator → (all on) → all off.
+void ledSelfTest() {
+  const uint8_t leds[] = {
+      sequencer::PIN_LED_POWER,
+      sequencer::PIN_LED_STATE,
+      sequencer::PIN_LED_ACTUATOR,
+  };
+  allLedsOff();
+  delay(200);
+  for (const uint8_t pin : leds) {
+    setLed(pin, true);
+    delay(300);
+    setLed(pin, false);
+    delay(150);
+  }
+  for (const uint8_t pin : leds) setLed(pin, true);
+  delay(400);
+  allLedsOff();
+}
+
+const char* stateName(const sequencer::State s) {
+  switch (s) {
+    case sequencer::State::STANDBY:  return "STANDBY";
+    case sequencer::State::FLIGHT:   return "FLIGHT";
+    case sequencer::State::DEPLOYED: return "DEPLOYED";
+  }
+  return "?";
+}
+
+// Once-per-second diagnostic line so you can see what the firmware
+// THINKS is happening without poking at the LEDs.
+uint32_t last_heartbeat_ms = 0;
+void heartbeat(const uint32_t now_ms) {
+  if ((now_ms - last_heartbeat_ms) < 1000U) return;
+  last_heartbeat_ms = now_ms;
+  Serial.print("[HB] t=");
+  Serial.print(now_ms);
+  Serial.print(" state=");
+  Serial.print(stateName(sequencer_state));
+  Serial.print(" armed=");
+  Serial.print(is_armed ? "Y" : "N");
+  Serial.print(" jack_dbnc=");
+  Serial.print(jack_debounced ? "OUT" : "IN");
+  Serial.print(" jack_raw_pin=");
+  Serial.print(digitalRead(sequencer::PIN_JACK_DETECT_IN));
+  Serial.print(" sep=");
+  Serial.println(separation_commanded ? "Y" : "N");
+}
+
+// ---------------------------------------------------------------------------
 // EEPROM helpers
 // ---------------------------------------------------------------------------
 
@@ -92,6 +160,7 @@ void updateArmingState() {
   if (is_armed || jack_debounced) return;
   separation_servo.writeMicroseconds(sequencer::SERVO_LOCK_PULSE_US);
   is_armed = true;
+  Serial.println("[EVENT] Armed (jack inserted).");
 }
 
 bool isSetupSequenceActive() { return !is_armed; }
@@ -132,6 +201,10 @@ void samplePressure(const uint32_t now_ms) {
 
 void setSequencerState(const sequencer::State next) {
   if (sequencer_state == next) return;
+  Serial.print("[STATE] ");
+  Serial.print(stateName(sequencer_state));
+  Serial.print(" -> ");
+  Serial.println(stateName(next));
   sequencer_state = next;
   writeEepromState(next);
 }
@@ -150,6 +223,7 @@ void forceSeparation() {
   separation_commanded = true;
   writeEepromFlag(sequencer::EEPROM_ADDR_SEPARATION_FLAG, kFlagSet);
   setSequencerState(sequencer::State::DEPLOYED);
+  Serial.println("[EVENT] Separation commanded.");
 }
 
 // ---------------------------------------------------------------------------
@@ -157,16 +231,15 @@ void forceSeparation() {
 // ---------------------------------------------------------------------------
 
 void updateOutputs(const uint32_t now_ms) {
-  // LED wiring: anode tied to VCC, cathode to GPIO pin.
-  // LOW  = pin sinks current → LED ON.
-  // HIGH = pin at VCC, no potential difference → LED OFF.
+  // LED polarity is controlled by sequencer::LED_ACTIVE_LOW.
+  // setLed(pin, true) lights the LED regardless of wiring.
 
   // Power LED: always ON.
-  digitalWrite(sequencer::PIN_LED_POWER, LOW);
+  setLed(sequencer::PIN_LED_POWER, true);
 
   // Actuator LED: ON once deployed.
-  digitalWrite(sequencer::PIN_LED_ACTUATOR,
-               (sequencer_state == sequencer::State::DEPLOYED) ? LOW : HIGH);
+  setLed(sequencer::PIN_LED_ACTUATOR,
+         sequencer_state == sequencer::State::DEPLOYED);
 
   // State LED: slow blink while unarmed, steady ON once armed.
   if (isSetupSequenceActive()) {
@@ -174,14 +247,14 @@ void updateOutputs(const uint32_t now_ms) {
       last_setup_indicator_ms = now_ms;
       setup_indicator_on      = !setup_indicator_on;
     }
-    digitalWrite(sequencer::PIN_LED_STATE, setup_indicator_on ? LOW : HIGH);
+    setLed(sequencer::PIN_LED_STATE, setup_indicator_on);
   } else {
-    setup_indicator_on = false;
-    digitalWrite(sequencer::PIN_LED_STATE, LOW);  // armed / flight / deployed
+    setup_indicator_on = true;  // Resume blink phase cleanly if ever disarmed.
+    setLed(sequencer::PIN_LED_STATE, true);  // armed / flight / deployed
   }
 
   // OBC opto output (single channel, GPIO45):
-  //   UNARMED / ARMED → LOW   (on ground)
+  //   UNARMED / ARMED   → LOW  (on ground)
   //   FLIGHT / DEPLOYED → HIGH (airborne)
   const bool airborne = (sequencer_state == sequencer::State::FLIGHT ||
                          sequencer_state == sequencer::State::DEPLOYED);
@@ -196,6 +269,28 @@ void updateOutputs(const uint32_t now_ms) {
 
 void sequencer::init() {
   Serial.begin(kSerialBaud);
+  delay(50);  // Let USB-CDC enumerate before the first print.
+  Serial.println();
+  Serial.println("[BOOT] Sequencer starting.");
+  Serial.print("[BOOT] LED_ACTIVE_LOW=");
+  Serial.println(sequencer::LED_ACTIVE_LOW ? "true (anode→VCC)" : "false (anode→GPIO)");
+
+  // Configure GPIOs FIRST so LEDs reach a known OFF state before anything
+  // that could block (I2C, EEPROM, etc.).
+  pinMode(sequencer::PIN_JACK_DETECT_IN, INPUT_PULLUP);
+  pinMode(sequencer::PIN_LED_POWER,      OUTPUT);
+  pinMode(sequencer::PIN_LED_STATE,      OUTPUT);
+  pinMode(sequencer::PIN_LED_ACTUATOR,   OUTPUT);
+  pinMode(sequencer::PIN_OPTO_OUT,       OUTPUT);
+
+  allLedsOff();
+  digitalWrite(sequencer::PIN_OPTO_OUT, LOW);
+
+  // Visual walkthrough so wiring/polarity can be verified by eye.
+  if (sequencer::RUN_LED_SELF_TEST_ON_BOOT) {
+    Serial.println("[BOOT] LED self-test: power → state → actuator → all.");
+    ledSelfTest();
+  }
 
   eeprom_ready = EEPROM.begin(sequencer::EEPROM_SIZE_BYTES);
   if (!eeprom_ready) {
@@ -213,12 +308,6 @@ void sequencer::init() {
   } else {
     Serial.println("[WARN] BMP390 not found — pressure logging disabled.");
   }
-
-  pinMode(sequencer::PIN_JACK_DETECT_IN,       INPUT_PULLUP);
-  pinMode(sequencer::PIN_LED_POWER,            OUTPUT);
-  pinMode(sequencer::PIN_LED_STATE,            OUTPUT);
-  pinMode(sequencer::PIN_LED_ACTUATOR,         OUTPUT);
-  pinMode(sequencer::PIN_OPTO_OUT, OUTPUT);
 
   // Read jack state immediately so arming is consistent at power-on.
   jack_raw_state      = readJackRemovedRaw();
@@ -259,6 +348,11 @@ void sequencer::init() {
   updateArmingState();
   updateArmingFlagsInEeprom();
   updateOutputs(now_ms);
+
+  Serial.print("[BOOT] Init complete. Jack: ");
+  Serial.print(jack_debounced ? "OUT" : "IN");
+  Serial.print(", armed: ");
+  Serial.println(is_armed ? "yes" : "no");
 }
 
 void sequencer::tick() {
@@ -287,4 +381,5 @@ void sequencer::tick() {
   }
 
   updateOutputs(now_ms);
+  heartbeat(now_ms);
 }

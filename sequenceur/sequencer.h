@@ -18,6 +18,16 @@ constexpr uint8_t PIN_I2C_SCL             =  5;
 // ---------- Electrical polarity ----------
 constexpr uint8_t JACK_REMOVED_ACTIVE_LEVEL = HIGH;  // Level when jack is absent
 
+// LED wiring polarity.
+//   true  → anode tied to VCC, cathode to GPIO (LOW = ON, common-anode).
+//   false → anode to GPIO via resistor, cathode to GND (HIGH = ON, common-cathode).
+// If the LEDs appear "always on" or "always off", flip this flag.
+constexpr bool LED_ACTIVE_LOW = false;
+
+// Run a short LED walkthrough at boot (each LED lights individually) so the
+// wiring/polarity can be verified visually. Disable for production.
+constexpr bool RUN_LED_SELF_TEST_ON_BOOT = true;
+
 // ---------- Timing ----------
 constexpr uint32_t JACK_DEBOUNCE_MS          =   50;  // ms
 constexpr uint32_t SETUP_INDICATOR_PERIOD_MS =  500;  // LED blink half-period ms
