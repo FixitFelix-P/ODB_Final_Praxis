@@ -251,7 +251,7 @@ void updateArmingFlagsInEeprom() {
 }
 
 // ---------------------------------------------------------------------------
-// Pressure sensor — data logging only
+// Pressure sensor — logging + barometric apogee detection
 // ---------------------------------------------------------------------------
 
 void samplePressure(const uint32_t now_ms) {

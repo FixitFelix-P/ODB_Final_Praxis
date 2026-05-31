@@ -27,6 +27,8 @@ void initSensors() {
 
   inaOK = inaPresent();
   if (inaOK) {
+    // Config reg 0x00 = 0x7227: enable all 3 channels, multi-sample averaging,
+    // continuous shunt+bus conversion (INA3221 datasheet). Written MSB then LSB.
     Wire.beginTransmission(INA3221_ADDR);
     Wire.write(INA3221_REG_CONFIG);
     Wire.write(0x72);
@@ -46,12 +48,15 @@ void initSensors() {
 void sensorsRead(float* busV, float* curMA,
                  float* bmpTemp, float* bmpPres, float* bmpAlt) {
   if (inaOK) {
+    // INA3221 shunt/bus registers carry a signed value in bits [15:3]; the low 3
+    // bits are status/reserved, hence ">> 3". Datasheet LSBs: shunt 40 µV/bit,
+    // bus 8 mV/bit. Per-channel regs are 2 apart (CH1/CH2/CH3). I = Vshunt / R.
     for (uint8_t ch = 0; ch < 3; ch++) {
       int16_t shuntRaw = inaReadReg(INA3221_REG_CH1_SHUNT + ch * 2);
       int16_t busRaw   = inaReadReg(INA3221_REG_CH1_BUS   + ch * 2);
-      float shuntV = (shuntRaw >> 3) * 40e-6f;
-      busV[ch]  = (busRaw >> 3) * 8e-3f;
-      curMA[ch] = (shuntV / SHUNT_OHMS) * 1e3f;
+      float shuntV = (shuntRaw >> 3) * 40e-6f;      // volts
+      busV[ch]  = (busRaw >> 3) * 8e-3f;            // volts
+      curMA[ch] = (shuntV / SHUNT_OHMS) * 1e3f;     // milliamps
     }
   } else {
     for (uint8_t ch = 0; ch < 3; ch++) { busV[ch] = 0; curMA[ch] = 0; }
@@ -61,6 +66,6 @@ void sensorsRead(float* busV, float* curMA,
   if (bmpOK && bmp.performReading()) {
     *bmpTemp = bmp.temperature;
     *bmpPres = bmp.pressure / 100.0f;
-    *bmpAlt  = bmp.readAltitude(1013.25f);
+    *bmpAlt  = bmp.readAltitude(SEA_LEVEL_HPA);
   }
 }

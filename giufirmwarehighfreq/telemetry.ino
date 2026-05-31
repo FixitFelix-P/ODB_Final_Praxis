@@ -155,6 +155,16 @@ void initLoRa() {
 void loraTransmit(uint32_t now, bool optoHigh,
                   float* busV, float* curMA,
                   float bmpTemp, float bmpPres, float bmpAlt) {
+  // Permanent shut-off: TELEM_OFF_AFTER_TD_MS after a confirmed touchdown, sleep
+  // the radio (real power-down) and stop transmitting to save battery for the
+  // recovery search. FS_TOUCHDOWN is terminal, so this never un-latches in flight.
+  if (TELEM_OFF_AFTER_TD_MS && flightState == FS_TOUCHDOWN && touchdownMs != 0 &&
+      (now - touchdownMs) >= TELEM_OFF_AFTER_TD_MS) {
+    static bool radioSlept = false;
+    if (loraOK && !radioSlept) { rf95.sleep(); radioSlept = true; }
+    return;
+  }
+
   static uint32_t tLora = 0;
   // Two cadences, one frame: a slow health heartbeat while UNARMED (on the pad —
   // lets you watch battery, GPS fix/sat count and baro at ~0.5 Hz without
@@ -187,6 +197,9 @@ void loraTransmit(uint32_t now, bool optoHigh,
   f.gx_mrad  = (int16_t)(vnGyroX * 1000.0f);
   f.gy_mrad  = (int16_t)(vnGyroY * 1000.0f);
   f.gz_mrad  = (int16_t)(vnGyroZ * 1000.0f);
+  f.ax_cms2  = (int16_t)(vnAccX * 100.0f);   // body accel, cm/s²
+  f.ay_cms2  = (int16_t)(vnAccY * 100.0f);
+  f.az_cms2  = (int16_t)(vnAccZ * 100.0f);
   f.gnssFix  = vnGnssFix;
   f.numSats  = vnNumSats;
   f.lat_e6   = (int32_t)(vnLat * 1e6);

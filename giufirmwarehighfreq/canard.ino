@@ -3,7 +3,7 @@
 float canardAngleDeg = 0.0f;
 float rollTracked    = 0.0f;   // unwrapped roll from 0 at activation; exposed for telemetry
 
-// ── LQR gain sets ─────────────────────────────────────────────
+// ── ⚙ FLIGHT TUNABLE — LQR gain sets ─────────────────────────
 // Scheduled by airspeed (m/s), 3 operating points.
 // Columns: [ K_error (°/°),  K_rate (°/rad·s⁻¹),  K_integral (°/°·s) ]
 //
@@ -74,10 +74,10 @@ void canardUpdate(uint32_t now) {
   prevVnRoll   = vnRoll;
 
   // ── LQI error ────────────────────────────────────────────────
-  // Command: reach +90° from the roll position at activation.
+  // Command: reach CANARD_ROLL_TARGET_DEG from the roll position at activation.
   // Rate axis: vnGyroX = roll rate (rad/s) around the longitudinal X-axis.
   // TODO: verify sign convention matches your canard geometry; negate u if reversed.
-  float error = 90.0f - rollTracked;
+  float error = CANARD_ROLL_TARGET_DEG - rollTracked;
   float rate  = vnGyroX;   // rad/s — VN-200 body frame, X-axis
 
   integratorState += error * dt;

@@ -194,8 +194,9 @@
   .card.phase.s-touchdown .phase-state .dot { background: var(--magenta); box-shadow: 0 0 12px var(--magenta); }
   .phase-bar { display: flex; gap: 3px; margin: 6px 0 8px; }
   .phase-step {
-    flex: 1; padding: 3px 2px; text-align: center;
-    font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px;
+    flex: 1 1 0; min-width: 0; padding: 3px 1px; text-align: center;
+    font-size: 7px; text-transform: uppercase; letter-spacing: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     background: var(--panel2); color: var(--mute);
     border: 1px solid var(--border); border-radius: 4px;
   }
@@ -249,6 +250,7 @@
   <span class="sep"></span>
   <button id="btnRec">● Record CSV</button>
   <button id="btnClearCharts">Clear charts</button>
+  <button id="btnFull">⛶ Fullscreen</button>
   <span id="status"  class="pill">disconnected</span>
   <span id="rate"    class="pill">— fps</span>
   <span id="frames"  class="pill">0 frames</span>
@@ -260,6 +262,9 @@
   </span>
   <span class="grp">
     <label>Dry mass (kg) <input id="mass" type="number" value="1.000" step="0.001" min="0.001"></label>
+  </span>
+  <span class="grp">
+    <label>Wet mass (kg) <input id="massWet" type="number" value="2.033" step="0.001" min="0.001"></label>
   </span>
   <span class="grp">
     <label><input id="autoZeroBaro" type="checkbox" checked> auto-zero baro alt at connect</label>
@@ -320,7 +325,6 @@
       <h2>Radio</h2>
       <div class="row"><span class="k">RSSI</span><span class="v big" id="rssi">—</span></div>
       <div class="row"><span class="k">SNR</span> <span class="v" id="snr">—</span></div>
-      <div class="row"><span class="k">t_ms</span><span class="v" id="tms">—</span></div>
     </div>
 
     <div class="card">
@@ -346,6 +350,14 @@
     </div>
 
     <div class="card">
+      <h2>Accel · body (m/s²)</h2>
+      <div class="row"><span class="k">X (long)</span><span class="v big" id="accX">—</span></div>
+      <div class="row"><span class="k">Y</span>       <span class="v" id="accY">—</span></div>
+      <div class="row"><span class="k">Z</span>       <span class="v" id="accZ">—</span></div>
+      <div class="row"><span class="k">|a|</span>     <span class="v" id="accAbs">—</span></div>
+    </div>
+
+    <div class="card">
       <h2>BMP390 / Altimetry</h2>
       <div class="row"><span class="k">Temp</span><span class="v" id="temp">—</span></div>
       <div class="row"><span class="k">Pres</span><span class="v" id="pres">—</span></div>
@@ -357,11 +369,11 @@
       <h2>Flight Phase</h2>
       <div class="phase-state"><span class="dot"></span><span id="phaseText">UNARMED</span></div>
       <div class="phase-bar">
-        <div class="phase-step active" data-p="unarmed">unarmed</div>
+        <div class="phase-step active" data-p="unarmed">unarm</div>
         <div class="phase-step"        data-p="armed">armed</div>
         <div class="phase-step"        data-p="launch">launch</div>
         <div class="phase-step"        data-p="deployed">deploy</div>
-        <div class="phase-step"        data-p="touchdown">touchdown</div>
+        <div class="phase-step"        data-p="touchdown">land</div>
       </div>
       <div class="row"><span class="k">armed @</span>    <span class="v" id="tArmed">—</span></div>
       <div class="row"><span class="k">launch @</span>   <span class="v" id="tLaunch">—</span></div>
@@ -372,9 +384,8 @@
     <div class="card">
       <h2>Flags / Status</h2>
       <div class="flags" id="flags"></div>
-      <div class="row"><span class="k">canard</span>   <span class="v" id="canard">—</span></div>
-      <div class="row"><span class="k">airbrake</span> <span class="v" id="airbrake">—</span></div>
-      <div class="row"><span class="k">insStatus</span><span class="v" id="ins">—</span></div>
+      <div class="row"><span class="k">INS status</span><span class="v" id="ins">—</span></div>
+      <!-- canard / airbrake are logged to SD only, not downlinked -->
     </div>
 
   </section>
@@ -428,9 +439,6 @@ function buildProceduralRocket() {
   const aluminium = new THREE.MeshStandardMaterial({
     color: 0x6a6e74, metalness: 0.85, roughness: 0.32
   });
-  const nozzleMat = new THREE.MeshStandardMaterial({
-    color: 0x2a2018, metalness: 0.4, roughness: 0.55
-  });
 
   // Geometry (metres)
   const bodyR   = 0.05;   // 100 mm OD
@@ -458,13 +466,9 @@ function buildProceduralRocket() {
   nose.position.y = bodyLen / 2;
   rocket.add(nose);
 
-  // Shoulder ring (body/nose interface)
-  const shoulder = new THREE.Mesh(
-    new THREE.CylinderGeometry(bodyR * 1.01, bodyR * 1.01, 0.006, 96),
-    aluminium
-  );
-  shoulder.position.y = bodyLen / 2 - 0.003;
-  rocket.add(shoulder);
+  // (No shoulder ring here. The tangent-ogive base already meets the body flush
+  //  at y = bodyLen/2; a proud metallic ring at the seam rendered as a dark band
+  //  that looked like a gap between the nose and the body.)
 
   // Aft motor mount ring
   const aft = new THREE.Mesh(
@@ -474,13 +478,7 @@ function buildProceduralRocket() {
   aft.position.y = -bodyLen / 2 + 0.006;
   rocket.add(aft);
 
-  // Nozzle hint
-  const nozzle = new THREE.Mesh(
-    new THREE.CylinderGeometry(bodyR * 0.55, bodyR * 0.78, 0.06, 48),
-    nozzleMat
-  );
-  nozzle.position.y = -bodyLen / 2 - 0.025;
-  rocket.add(nozzle);
+  // (Motor nozzle removed — no rendering at the aft end.)
 
   // ── Helper to make a swept trapezoidal fin ───────────────
   // Local plane: X = radial outward, Y = axial (up).
@@ -807,12 +805,14 @@ $('btnDisconnect').addEventListener('click', disconnect);
 //  Parser (matches TBeam_receiver.ino printFrame output)
 // ════════════════════════════════════════════════════════════
 const REs = {
-  frame: /^---\s*frame\s+t=(\d+)ms\s+RSSI=(-?\d+)\s+dBm\s+SNR=(-?\d+)\s+dB/,
-  flags: /^\s*flags=0x([0-9A-F]+)\s+flightFlags=0x([0-9A-F]+)\s+canard=(-?\d+)°\s+airbrake=(-?\d+)°\s+insStatus=0x([0-9A-F]+)/i,
+  frame: /^---\s*frame\s+RSSI=(-?\d+)\s+dBm\s+SNR=(-?\d+)\s+dB/,
+  flags: /^\s*flags=0x([0-9A-F]+)\s+flightFlags=0x([0-9A-F]+)/i,
+  ins:   /^\s*INS\s+status=0x([0-9A-Fa-f]+)\s+mode=(\w+)/,
   bmp:   /^\s*BMP\s+temp=(-?[\d.]+)°?C?\s+pres=([\d.]+)\s+hPa/,
   ina:   /^\s*INA\s+ch(\d)\s+([\d.]+)\s+V\s+(-?[\d.]+)\s+mA/,
   att:   /^\s*ATT\s+Y=(-?[\d.]+)\s+P=(-?[\d.]+)\s+R=(-?[\d.]+)/,
   gyro:  /^\s*GYRO\s+(-?[\d.]+)\s*\/\s*(-?[\d.]+)\s*\/\s*(-?[\d.]+)\s+rad\/s/,
+  accel: /^\s*ACCEL\s+X=(-?[\d.]+)\s+Y=(-?[\d.]+)\s+Z=(-?[\d.]+)/,
   gnss:  /^\s*GNSS\s+fix=\w+\((\d+)\)\s+sats=(\d+)\s+lat=(-?[\d.]+)\s+lon=(-?[\d.]+)\s+alt=(-?[\d.]+)/,
   vel:   /^\s*VEL\s+N=(-?[\d.]+)\s+E=(-?[\d.]+)\s+D=(-?[\d.]+)/,
   rate:  /^\[rate\]\s+(\d+)\s+frames\/s/
@@ -856,23 +856,23 @@ function onLine(line) {
   let m;
   if ((m = REs.frame.exec(line))) {
     if (Object.keys(currentFrame).length) flushFrame();
-    currentFrame = { t: +m[1], rssi: +m[2], snr: +m[3] };
-    $('rssi').textContent = m[2] + ' dBm';
-    $('snr').textContent  = m[3] + ' dB';
-    $('tms').textContent  = m[1] + ' ms';
+    // The trimmed downlink carries no t_ms, so use a local monotonic clock
+    // (ms since page load) as the chart / CSV time axis.
+    currentFrame = { t: performance.now(), rssi: +m[1], snr: +m[2] };
+    $('rssi').textContent = m[1] + ' dBm';
+    $('snr').textContent  = m[2] + ' dB';
     frameCount++;
     $('frames').textContent = frameCount + ' frames';
   } else if ((m = REs.flags.exec(line))) {
     const fv = parseInt(m[1], 16);
     const ff = parseInt(m[2], 16);
     currentFrame.flags = fv; currentFrame.flightFlags = ff;
-    currentFrame.canard = +m[3]; currentFrame.airbrake = +m[4];
-    currentFrame.ins = parseInt(m[5], 16);
     renderFlags(fv);
     applyFlightFlags(currentFrame.t, ff);
-    $('canard').textContent   = m[3] + '°';
-    $('airbrake').textContent = m[4] + '°';
-    $('ins').textContent      = '0x' + m[5];
+  } else if ((m = REs.ins.exec(line))) {
+    currentFrame.ins     = parseInt(m[1], 16);
+    currentFrame.insMode = m[2];
+    $('ins').textContent = m[2] + ' (0x' + m[1].toUpperCase() + ')';
   } else if ((m = REs.bmp.exec(line))) {
     currentFrame.temp = +m[1]; currentFrame.pres = +m[2];
     $('temp').textContent = m[1] + ' °C';
@@ -889,8 +889,18 @@ function onLine(line) {
     drawAltitudeChart();
   } else if ((m = REs.ina.exec(line))) {
     const ch = +m[1];
-    currentFrame['ina'+ch+'_v'] = +m[2]; currentFrame['ina'+ch+'_a'] = +m[3];
-    const vEl = $('ina'+ch+'V'); if (vEl) vEl.textContent = (+m[2]).toFixed(3) + ' V';
+    const vV = +m[2];
+    currentFrame['ina'+ch+'_v'] = vV; currentFrame['ina'+ch+'_a'] = +m[3];
+    const vEl = $('ina'+ch+'V');
+    if (vEl) {
+      vEl.textContent = vV.toFixed(3) + ' V';
+      // Batteries (CH1/CH2): green inside the healthy band, red outside.
+      // CH3 is the 5 V regulator rail — leave its colour alone.
+      if (ch === 1 || ch === 2) {
+        vEl.style.color = (vV >= BATT_OK_MIN_V && vV <= BATT_OK_MAX_V)
+          ? 'var(--ok)' : 'var(--err)';
+      }
+    }
     const iEl = $('ina'+ch+'I'); if (iEl) iEl.textContent = (+m[3]).toFixed(1) + ' mA';
   } else if ((m = REs.att.exec(line))) {
     currentFrame.yaw = +m[1]; currentFrame.pit = +m[2]; currentFrame.rol = +m[3];
@@ -905,6 +915,18 @@ function onLine(line) {
     $('rollRate').textContent = rollDegS.toFixed(1) + ' °/s';
     pushSeries(sRoll, currentFrame.t ?? performance.now(), rollDegS);
     drawSeries($('cRoll'), sRoll, '#d2a8ff', { unit: '°/s', meta: 'rollMeta' });
+  } else if ((m = REs.accel.exec(line))) {
+    // Streamed VN-200 body accelerometer (specific force) — the real sensed
+    // acceleration. The card and the accel chart use it directly (not derived).
+    const aX = +m[1], aY = +m[2], aZ = +m[3];
+    currentFrame.ax = aX; currentFrame.ay = aY; currentFrame.az = aZ;
+    const aAbs = Math.hypot(aX, aY, aZ);
+    $('accX').textContent   = aX.toFixed(2);
+    $('accY').textContent   = aY.toFixed(2);
+    $('accZ').textContent   = aZ.toFixed(2);
+    $('accAbs').textContent = aAbs.toFixed(2) + ' m/s²';
+    pushSeries(sAcc, currentFrame.t ?? performance.now(), aAbs);
+    drawSeries($('cAcc'), sAcc, '#d29922', { unit: 'm/s²', meta: 'accMeta' });
   } else if ((m = REs.gnss.exec(line))) {
     const fix = +m[1];
     currentFrame.fix  = fix;
@@ -935,7 +957,7 @@ function onLine(line) {
     pushSeries(sVel, tSample, vmag);
     drawSeries($('cVel'), sVel, '#3fb950', { unit: 'm/s', meta: 'velMeta' });
 
-    // Acceleration from velocity derivative
+    // Acceleration from the GPS velocity derivative.
     if (lastVelSample && tSample > lastVelSample.t_ms) {
       const dt = (tSample - lastVelSample.t_ms) / 1000.0;
       if (dt > 0.001 && dt < 5.0) {
@@ -944,23 +966,39 @@ function onLine(line) {
         const dvD = (+m[3]) - lastVelSample.vD;
         const ax = dvN / dt, ay = dvE / dt, az = dvD / dt;
         const amag = Math.hypot(ax, ay, az);
-        currentFrame.accMag = amag;
+        // Longitudinal (along-flight-path) acceleration = rate of change of speed
+        // = component of the acceleration vector along the velocity vector. For an
+        // axis-stable rocket this equals the body-longitudinal acceleration.
+        const aLong = (vmag - lastVelSample.vmag) / dt;
+        currentFrame.accMag  = amag;   // velocity-derived |a| (kinematic) — CSV only;
+        currentFrame.accLong = aLong;  // the accel CHART now shows the streamed body |a|
         currentFrame.accVert = -az; // up positive (D is down)
-        pushSeries(sAcc, tSample, amag);
-        drawSeries($('cAcc'), sAcc, '#d29922', { unit: 'm/s²', meta: 'accMeta' });
 
-        const mass = parseFloat($('mass').value) || 0;
-        if (mass > 0) {
-          // Net force magnitude: F = m * |a|. During powered ascent this approximates
-          // motor thrust minus drag/gravity component along the flight vector.
-          const F = mass * amag;
-          currentFrame.thrust = F;
+        // Thrust ≈ m(t) · (a_long + g·sinγ): m(t) runs wet → dry over the burn on
+        // the motor's propellant-depletion profile (massAtElapsed()), and the
+        // gravity term is added back along the flight path so the estimate tracks
+        // true motor thrust. γ = flight-path angle, sinγ = climb/speed = −velD/|v|
+        // — self-consistent with a_long = d|v|/dt and free of any IMU-mounting
+        // assumption (equals the pitch for low angle-of-attack ascent). Below a
+        // few m/s, γ is undefined → assume near-vertical off the pad. The residual
+        // gap vs the motor curve is then ≈ aerodynamic drag (not compensated).
+        const G = 9.80665;
+        const sinGamma = vmag > 3 ? Math.max(-1, Math.min(1, -(+m[3]) / vmag)) : 1;
+        const dry = parseFloat($('mass').value)    || 0;
+        const wet = parseFloat($('massWet').value) || dry;
+        const elapsed = phaseTimes.launch != null ? (tSample - phaseTimes.launch) / 1000 : 0;
+        const mNow = massAtElapsed(dry, wet, elapsed);
+        if (mNow > 0) {
+          const F = mNow * (aLong + G * sinGamma);
+          currentFrame.thrust  = F;
+          currentFrame.massNow = mNow;
+          currentFrame.fpaDeg  = Math.asin(sinGamma) * 180 / Math.PI;
           pushSeries(sThrust, tSample, F);
-          drawSeries($('cThrust'), sThrust, '#f85149', { unit: 'N', meta: 'thrustMeta' });
+          drawThrustChart();
         }
       }
     }
-    lastVelSample = { t_ms: tSample, vN: +m[1], vE: +m[2], vD: +m[3] };
+    lastVelSample = { t_ms: tSample, vN: +m[1], vE: +m[2], vD: +m[3], vmag };
 
     // Flight-phase detection
     detectLaunch(tSample, currentFrame.accVert, vmag);
@@ -993,6 +1031,9 @@ const LAUNCH_VEL = 10;   // m/s velocity magnitude
 const TD_VEL     = 2;    // m/s
 const TD_AGL     = 50;   // m around zero
 const TD_QUIET_MS = 3000;
+// Battery healthy-voltage band — BATT1/BATT2 show green inside, red outside.
+const BATT_OK_MIN_V = 6.6;
+const BATT_OK_MAX_V = 7.8;
 
 function setPhase(p, t_ms) {
   const cur = PHASE_ORDER.indexOf(flightPhase);
@@ -1021,7 +1062,7 @@ function renderPhase() {
     step.classList.toggle('active', i === idx);
     step.classList.toggle('done',   i < idx);
   }
-  const fmt = (t) => t != null ? t + ' ms' : '—';
+  const fmt = (t) => t != null ? Math.round(t) + ' ms' : '—';
   $('tArmed').textContent     = fmt(phaseTimes.armed);
   $('tLaunch').textContent    = fmt(phaseTimes.launch);
   $('tDeployed').textContent  = fmt(phaseTimes.deployed);
@@ -1180,6 +1221,138 @@ function drawAltitudeChart() {
 }
 
 // ════════════════════════════════════════════════════════════
+//  Thrust chart — manufacturer motor curve (converted from the .rse)
+//  drawn behind the live accel-derived thrust. Fixed window of
+//  THRUST_WINDOW_S seconds, starting at the FLIGHT-phase flag.
+// ════════════════════════════════════════════════════════════
+// Cesaroni 2060K570-17A, from Cesaroni_2060K570-17A.rse → [t_s, thrust_N].
+const MOTOR_THRUST_CURVE = [
+  [0.000, 0.0],     [0.050, 900.765], [0.075, 818.472], [0.150, 847.386],
+  [0.200, 849.610], [0.300, 836.265], [0.500, 805.128], [1.000, 738.405],
+  [1.500, 658.337], [2.000, 582.717], [2.500, 511.545], [2.950, 455.943],
+  [3.000, 429.253], [3.100, 300.255], [3.300, 151.239], [3.500, 68.947],
+  [3.600, 51.155],  [3.700, 13.345],  [3.900, 0.0]
+];
+const MOTOR_BURN_S    = 3.9;   // total burn time (s)
+const THRUST_WINDOW_S = 4.0;   // ⚙ plot window length, anchored to the FLIGHT flag
+
+// Propellant mass remaining (g) vs time, from the .rse (m column).
+const MOTOR_MASS_CURVE = [
+  [0.000,1033.0],  [0.050,1021.76], [0.075,1011.04], [0.150,979.87],
+  [0.200,958.701], [0.300,916.641], [0.500,834.74],  [1.000,642.195],
+  [1.500,467.961], [2.000,313.149], [2.500,176.647], [2.950,68.0288],
+  [3.000,56.9866], [3.100,38.7864], [3.300,16.2581], [3.500,5.27144],
+  [3.600,2.27506], [3.700,0.665878],[3.900,0.0]
+];
+const MOTOR_PROP0_G = MOTOR_MASS_CURVE[0][1];   // initial propellant load (g)
+
+// Linear interpolation on a [x, y] curve (clamped at both ends).
+function interpCurve(curve, x) {
+  if (x <= curve[0][0]) return curve[0][1];
+  for (let i = 1; i < curve.length; i++) {
+    if (x <= curve[i][0]) {
+      const [x0, y0] = curve[i - 1], [x1, y1] = curve[i];
+      return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+    }
+  }
+  return curve[curve.length - 1][1];
+}
+
+// Vehicle mass (kg) at elapsed time e (s since launch): wet at ignition → dry at
+// burnout, depleting along the motor's propellant curve scaled to (wet − dry).
+function massAtElapsed(dry, wet, e) {
+  if (e <= 0) return wet;
+  const frac = Math.max(0, Math.min(1, interpCurve(MOTOR_MASS_CURVE, e) / MOTOR_PROP0_G));
+  return dry + (wet - dry) * frac;
+}
+
+function drawThrustChart() {
+  const canvas = $('cThrust');
+  if (!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const padL = 40, padR = 6, padT = 8, padB = 16;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+
+  // Live samples within [launch, launch + window], expressed as (elapsed_s, N).
+  const launch = phaseTimes.launch;
+  const live = [];
+  let yMax = 0;
+  for (const p of MOTOR_THRUST_CURVE) if (p[1] > yMax) yMax = p[1];
+  if (launch != null) {
+    for (let i = 0; i < sThrust.t.length; i++) {
+      const e = (sThrust.t[i] - launch) / 1000;
+      if (e >= 0 && e <= THRUST_WINDOW_S) {
+        live.push([e, sThrust.v[i]]);
+        if (sThrust.v[i] > yMax) yMax = sThrust.v[i];
+      }
+    }
+  }
+  yMax = yMax > 0 ? yMax * 1.1 : 1;
+
+  const xAt = (t) => padL + (t / THRUST_WINDOW_S) * plotW;
+  const yAt = (f) => padT + (1 - f / yMax) * plotH;
+
+  // Axes + 1 s gridlines.
+  ctx.strokeStyle = '#22282f'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT); ctx.lineTo(padL, h - padB); ctx.lineTo(w - padR, h - padB);
+  ctx.stroke();
+  ctx.fillStyle = '#8b949e'; ctx.font = '10px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  for (let s = 1; s <= THRUST_WINDOW_S; s++) {
+    ctx.strokeStyle = '#181d24'; ctx.beginPath();
+    ctx.moveTo(xAt(s), padT); ctx.lineTo(xAt(s), h - padB); ctx.stroke();
+    ctx.fillText(s + 's', xAt(s), h - 3);
+  }
+
+  // Motor reference curve "on the back": filled area + outline.
+  ctx.fillStyle = 'rgba(139,148,158,0.16)';
+  ctx.beginPath(); ctx.moveTo(xAt(0), yAt(0));
+  for (const p of MOTOR_THRUST_CURVE) if (p[0] <= THRUST_WINDOW_S) ctx.lineTo(xAt(p[0]), yAt(p[1]));
+  ctx.lineTo(xAt(Math.min(MOTOR_BURN_S, THRUST_WINDOW_S)), yAt(0));
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#8b949e'; ctx.lineWidth = 1.4; ctx.beginPath();
+  let started = false;
+  for (const p of MOTOR_THRUST_CURVE) {
+    if (p[0] > THRUST_WINDOW_S) break;
+    const x = xAt(p[0]), y = yAt(p[1]);
+    started ? ctx.lineTo(x, y) : (ctx.moveTo(x, y), started = true);
+  }
+  ctx.stroke();
+
+  // Live accel-derived thrust on top.
+  if (live.length > 1) {
+    ctx.strokeStyle = '#f85149'; ctx.lineWidth = 1.8; ctx.beginPath();
+    for (let i = 0; i < live.length; i++) {
+      // clamp to ≥0: negative m·a_long is post-burnout deceleration, not thrust
+      const x = xAt(live[i][0]), y = yAt(Math.max(0, live[i][1]));
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // y labels + legend.
+  ctx.fillStyle = '#8b949e'; ctx.textAlign = 'right';
+  ctx.fillText(yMax.toFixed(0), padL - 4, padT + 8);
+  ctx.fillText('0', padL - 4, h - padB - 1);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#8b949e'; ctx.fillText('● ideal motor', padL + 6, padT + 8);
+  ctx.fillStyle = '#f85149'; ctx.fillText('● live',        padL + 6, padT + 20);
+
+  const curF = live.length ? live[live.length - 1][1] : null;
+  $('thrustMeta').textContent = launch == null ? 'awaiting FLIGHT flag'
+    : 'T+' + (live.length ? live[live.length - 1][0].toFixed(1) : '0.0') + 's'
+      + (curF != null ? '   live ' + curF.toFixed(0) + ' N' : '');
+}
+
+// ════════════════════════════════════════════════════════════
 //  Controls: clear charts, CSV recording
 // ════════════════════════════════════════════════════════════
 $('btnClearCharts').addEventListener('click', () => {
@@ -1198,9 +1371,24 @@ $('btnClearCharts').addEventListener('click', () => {
   }
   if (lpath) { lpts.length = 0; lpath.setLatLngs([]); }
   resetPhase();
+  drawThrustChart();   // redraw the motor reference curve on the now-empty plot
 });
 
-window.addEventListener('load', renderPhase);
+window.addEventListener('load', () => { renderPhase(); drawThrustChart(); });
+
+// Fullscreen toggle — hides the browser chrome (URL/tab bar). Chrome/Edge use
+// the standard API; the webkit fallback covers Safari.
+$('btnFull').addEventListener('click', () => {
+  const el = document.documentElement;
+  if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+    (el.requestFullscreen || el.webkitRequestFullscreen || function(){}).call(el);
+  } else {
+    (document.exitFullscreen || document.webkitExitFullscreen || function(){}).call(document);
+  }
+});
+document.addEventListener('fullscreenchange', () => {
+  $('btnFull').textContent = document.fullscreenElement ? '⛶ Exit' : '⛶ Fullscreen';
+});
 
 $('btnRec').addEventListener('click', () => {
   if (!recording) {
@@ -1213,12 +1401,12 @@ $('btnRec').addEventListener('click', () => {
     $('btnRec').classList.remove('danger');
     if (!csvRows.length) return;
     const keys = [
-      't','rssi','snr','flags','flightFlags','canard','airbrake','ins',
+      't','rssi','snr','flags','flightFlags','ins','insMode',
       'temp','pres','altBaro','altAGL',
       'ina1_v','ina1_a','ina2_v','ina2_a','ina3_v','ina3_a',
       'yaw','pit','rol','gx','gy','gz',
       'fix','sats','lat','lon','altG',
-      'vN','vE','vD','vmag','accMag','accVert','thrust'
+      'vN','vE','vD','vmag','ax','ay','az','accMag','accLong','accVert','fpaDeg','thrust','massNow'
     ];
     const lines = [keys.join(',')];
     for (const r of csvRows) {

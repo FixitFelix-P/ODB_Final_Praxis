@@ -2,6 +2,7 @@
 
 FlightState flightState  = FS_UNARMED;
 uint32_t    flightStartMs = 0;   // set when ARMED → FLIGHT; used by airbrake timer
+uint32_t    touchdownMs   = 0;   // set when entering FS_TOUCHDOWN; telemetry-off timer
 
 // True once the OBC has handshaken with the sequencer at boot.
 // See OPTO_BOOT_SYNC_TICKS in config.h.
@@ -69,7 +70,10 @@ void flightSMUpdate(bool optoHigh, float ax, float ay, float az) {
       float mag = sqrtf(ax*ax + ay*ay + az*az);
       if (mag >= TOUCHDOWN_G_MIN && mag <= TOUCHDOWN_G_MAX) {
         if (!tGset) { tG = millis(); tGset = true; }
-        else if (millis() - tG >= TOUCHDOWN_HOLD_MS) flightState = FS_TOUCHDOWN;
+        else if (millis() - tG >= TOUCHDOWN_HOLD_MS) {
+          flightState = FS_TOUCHDOWN;
+          touchdownMs = millis();   // start the telemetry-off countdown
+        }
       } else {
         tGset = false;
       }

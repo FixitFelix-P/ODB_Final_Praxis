@@ -2,7 +2,7 @@
 
 float airbrakeAngleDeg = 0.0f;
 
-// ── Opening sequence (time-based) ────────────────────────────
+// ── ⚙ FLIGHT TUNABLE — Opening sequence (time-based) ─────────
 // Time is elapsed milliseconds since flight start (ARMED→FLIGHT transition).
 // Angle is "deployment degrees" 0..AIRBRAKE_ANGLE_MAX_DEG, mapped linearly
 // onto the bench-calibrated AIRBRAKE_PULSE_CLOSED..AIRBRAKE_PULSE_OPEN range.

@@ -4,9 +4,10 @@ extract_log.py — Pull LOG.CSV off the GIU onboard SD card.
 
 Two modes
 ---------
-Serial mode  (Teensy upload required — works without removing SD card):
-  1. Upload sd_dump/sd_dump.ino to the Teensy.
-  2. Connect USB, then run:
+Serial mode  (works without removing the SD card — uses the flight firmware's
+              built-in SIZE / DUMP / LIST serial commands):
+  1. Connect the Teensy (running giufirmwarehighfreq) over USB.
+  2. Run:
 
      python3 extract_log.py --port auto           # auto-detect Teensy
      python3 extract_log.py --port /dev/cu.usbmodem14101
@@ -33,18 +34,20 @@ LOG_NAME = "LOG.CSV"
 SERIAL_BAUD = 115200
 SERIAL_TIMEOUT = 15   # seconds to wait for Teensy response
 
+# Must match the CSV header written in telemetry.ino initSD().
 EXPECTED_HEADER = [
-    "t_ms", "CAM1", "CAM2", "BUZZER", "OPTO",
+    "t_ms", "CAM1", "CAM2", "BUZZER", "opto_high",
     "canard_deg", "airbrake_deg",
     "CH1_bus_V", "CH1_cur_mA", "CH2_bus_V", "CH2_cur_mA", "CH3_bus_V", "CH3_cur_mA",
     "temp_C", "pressure_hPa", "altitude_m",
     "ins_mode", "yaw", "pitch", "roll", "gyroX", "gyroY", "gyroZ",
     "gnssFix", "numSats", "vn_lat", "vn_lon", "vn_alt", "velN", "velE", "velD",
     "vnAsciiHz", "vnBinHz",
-    "fs_unarmed", "fs_armed", "fs_flight", "fs_parachute", "fs_touchdown",
+    "fs_unarmed", "fs_armed", "fs_flight", "fs_parachute", "fs_touchdown", "seq_synced",
 ]
 
-INS_MODE = {0: "Not init", 1: "Initializing", 2: "Tracking", 3: "GPS+INS"}
+# VN-200 INS Status mode (low 2 bits of the INS status word — see ICD §2.7.1).
+INS_MODE = {0: "NotTracking", 1: "Aligning", 2: "Tracking", 3: "GnssLost"}
 
 # ── SD-card discovery ─────────────────────────────────────────────────────────
 def find_sd_cards():
@@ -274,7 +277,7 @@ def serial_extract(port, out_dir, keep_name, no_summary):
         if not candidates:
             sys.exit(
                 "ERROR: No Teensy USB port detected.\n"
-                "  Make sure sd_dump.ino is uploaded and the USB cable is connected.\n"
+                "  Make sure the flight firmware is running and the USB cable is connected.\n"
                 "  Or specify the port explicitly:  --port /dev/cu.usbmodem14101"
             )
         port = candidates[0]
@@ -411,7 +414,7 @@ def main():
             for p in teensy:
                 print(f"  {p}")
         else:
-            print("  (none found — is sd_dump.ino uploaded?)")
+            print("  (none found — is the Teensy connected and running the firmware?)")
         return
 
     if args.port:

@@ -5,13 +5,32 @@
 #include <SdFat.h>
 #include <RH_RF95.h>
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  ⚙  FLIGHT TUNABLES — set these for YOUR vehicle before flight. Everything
+//     else in this file is hardware wiring / protocol and rarely changes.
+//
+//   SERVOS    CANARD_PULSE_NEUTRAL ....... bench-measured canard mechanical 0°
+//             AIRBRAKE_PULSE_CLOSED/OPEN . bench-measured airbrake endpoints
+//   CANARD    CANARD_ROLL_TARGET_DEG ..... commanded roll angle from activation
+//             CANARD_ANGLE_MAX_DEG ....... physical travel limit (±deg)
+//             GAIN_SCHED_V1 / V2 ......... airspeed gain-schedule breakpoints
+//             LQR gains  →  canard.ino   LQR_GAINS[][]
+//   AIRBRAKE  schedule   →  airbrake.ino AIRBRAKE_TABLE[]   (from your sim)
+//   RECOVERY  TOUCHDOWN_* below.  Chute timeline + baro apogee → sequencer.h
+//   BARO      SEA_LEVEL_HPA .............. launch-site QNH (logged altitude)
+//   POWER     LOW_BATT_SHUTDOWN_V, SHUNT_OHMS
+//   RADIO     LORA_FREQ_MHZ / _TX_POWER_DBM / _TX_MS / _TX_MS_IDLE
+//   TELEM     TELEM_OFF_AFTER_TD_MS ...... downlink auto-off after touchdown
+// ═══════════════════════════════════════════════════════════════════════════
+
 // ── Addresses / registers ─────────────────────────────────────
 #define INA3221_ADDR          0x40
 #define BMP390_ADDR           0x77
 #define INA3221_REG_CONFIG    0x00
 #define INA3221_REG_CH1_SHUNT 0x01
 #define INA3221_REG_CH1_BUS   0x02
-#define SHUNT_OHMS            0.1f
+#define SHUNT_OHMS            0.1f      // ⚙ INA3221 shunt resistor (ohms)
+#define SEA_LEVEL_HPA         1013.25f  // ⚙ launch-site QNH for logged baro altitude
 
 // ── Pins ──────────────────────────────────────────────────────
 #define CAM1_PIN        23
@@ -43,6 +62,8 @@
 #define CANARD_INT_LIMIT       20.0f  // degrees — integrator anti-windup clamp
 #define CANARD_ANGLE_MAX_DEG   12.0f  // degrees — physical travel limit (±12°)
 #define CANARD_FLIGHT_DELAY_MS 4000   // ms after FLIGHT entry before loop activates
+#define CANARD_ROLL_TARGET_DEG 90.0f  // ⚙ commanded roll from activation (deg) —
+                                      // the LQI drives the unwrapped roll to this
 
 // Gain-scheduling airspeed breakpoints (m/s)
 #define GAIN_SCHED_V1   80.0f
@@ -109,6 +130,13 @@
 // Both modes send the identical frame, so the receiver needs no changes.
 #define LORA_TX_MS       700
 #define LORA_TX_MS_IDLE  2000
+
+// Shut the LoRa downlink off this long after a CONFIRMED touchdown, to conserve
+// battery for the recovery search. The radio is put to sleep (true power-down,
+// not just idle); SD logging is cheap and continues until power is removed.
+// The 2 min window leaves time for a final GPS fix/bearing before it goes quiet.
+// Set to 0 to disable (telemetry stays on after landing).
+#define TELEM_OFF_AFTER_TD_MS  (120UL * 1000UL)   // 2 min
 
 // ── VN-200 freshness watchdog ─────────────────────────────────
 // If no valid VNYMR/binary frame arrives within this window, vnOK is cleared and
@@ -180,10 +208,11 @@ enum FlightState : uint8_t {
 #define TOUCHDOWN_G_MAX   11.5f
 #define TOUCHDOWN_HOLD_MS 2000
 
-// ── LoRa frame (50 B) ─────────────────────────────────────────
-// Streamed subset only. t_ms, canard_deg and airbrake_deg are intentionally NOT
-// downlinked (they remain in the full-rate SD log). insStatus is populated from
-// the VN-200 INS Status word via the Reg 30 ASCII append (see vn200.ino).
+// ── LoRa frame (56 B) ─────────────────────────────────────────
+// Streamed subset. t_ms, canard_deg and airbrake_deg are intentionally NOT
+// downlinked (they remain in the full-rate SD log). insStatus is the VN-200 INS
+// Status word (Reg 30 ASCII append). ax/ay/az are the VN-200 body-frame
+// accelerometer (specific force) in cm/s².
 #pragma pack(1)
 struct LoRaFrame {
   uint8_t  flags;        // b0=cam1 b1=cam2 b2=buz b3=optoHigh b4=inaOK b5=bmpOK b6=sdOK b7=vnOK
@@ -201,6 +230,9 @@ struct LoRaFrame {
   int16_t  gx_mrad;
   int16_t  gy_mrad;
   int16_t  gz_mrad;
+  int16_t  ax_cms2;      // VN-200 body accel X (longitudinal), cm/s²
+  int16_t  ay_cms2;      // VN-200 body accel Y, cm/s²
+  int16_t  az_cms2;      // VN-200 body accel Z, cm/s²
   uint8_t  gnssFix;
   uint8_t  numSats;
   int32_t  lat_e6;
@@ -249,6 +281,7 @@ void sdShutdown();   // flush + truncate + close — call on low-voltage or clea
 // flight_sm.ino
 extern FlightState flightState;
 extern uint32_t    flightStartMs;
+extern uint32_t    touchdownMs;
 
 // canard.ino
 extern float canardAngleDeg;

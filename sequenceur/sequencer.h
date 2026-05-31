@@ -5,6 +5,19 @@
 
 namespace sequencer {
 
+// ═══════════════════════════════════════════════════════════════════════════
+//  ⚙  FLIGHT TUNABLES — set these for YOUR vehicle/mission before flight.
+//     The rest (servo LEDC driver, EEPROM addresses) is plumbing.
+//
+//   PINS          PIN_* below — match your wiring
+//   POLARITY      JACK_REMOVED_ACTIVE_LEVEL, LED_ACTIVE_LOW
+//   CHUTE TIMING  SEPARATION_T_MS (nominal ballistic apogee); WINDOW_T1/T2 derive
+//   BARO APOGEE   APOGEE_DETECT_RISE_PA, APOGEE_DETECT_CONFIRM_COUNT
+//   RECOVERY      RECOVERY_DEPLOY_TIMEOUT_MS (in-flight-reset backstop)
+//   SERVO         SERVO_LOCK_PULSE_US / SERVO_DEPLOY_PULSE_US (bench-calibrated)
+//   EEPROM        EEPROM_CLEAR_ON_BOOT — MUST stay false for in-flight recovery
+// ═══════════════════════════════════════════════════════════════════════════
+
 // ---------- Pins (update for wiring) ----------
 constexpr uint8_t PIN_JACK_DETECT_IN       = 18;  // Jack detect input
 constexpr uint8_t PIN_SERVO_PWM            = 21;  // Actuator servo

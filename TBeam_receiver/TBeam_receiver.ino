@@ -1,4 +1,4 @@
-// LilyGO TTGO T-Beam v1.2 — LoRa receiver for GIU_firmware LoRaFrame (50 B)
+// LilyGO TTGO T-Beam v1.2 — LoRa receiver for GIU_firmware LoRaFrame (56 B)
 //
 // ┌─ Board pinout (T-Beam v1.2, verified) ───────────────────────────┐
 // │  SX1276 LoRa   : CS=18  RST=23  DIO0=26  SCK=5  MISO=19  MOSI=27 │
@@ -47,7 +47,7 @@
 
 #define LED_PIN  4
 
-// ── Receiver frame (must be identical to config.h LoRaFrame, 50 B) ───
+// ── Receiver frame (must be identical to config.h LoRaFrame, 56 B) ───
 #pragma pack(1)
 struct LoRaFrame {
   uint8_t  flags;        // b0=cam1 b1=cam2 b2=buz b3=opto b4=inaOK b5=bmpOK b6=sdOK b7=vnOK
@@ -63,6 +63,9 @@ struct LoRaFrame {
   int16_t  gx_mrad;
   int16_t  gy_mrad;
   int16_t  gz_mrad;
+  int16_t  ax_cms2;      // body accel X (longitudinal), cm/s²
+  int16_t  ay_cms2;      // body accel Y, cm/s²
+  int16_t  az_cms2;      // body accel Z, cm/s²
   uint8_t  gnssFix;
   uint8_t  numSats;
   int32_t  lat_e6;
@@ -199,6 +202,8 @@ static void printFrame(const LoRaFrame& f, int16_t rssi, int16_t snr) {
                 f.yaw_d10 / 10.0f, f.pit_d10 / 10.0f, f.rol_d10 / 10.0f);
   Serial.printf(" GYRO  %.3f / %.3f / %.3f rad/s\n",
                 f.gx_mrad / 1000.0f, f.gy_mrad / 1000.0f, f.gz_mrad / 1000.0f);
+  Serial.printf(" ACCEL X=%.2f Y=%.2f Z=%.2f m/s2\n",
+                f.ax_cms2 / 100.0f, f.ay_cms2 / 100.0f, f.az_cms2 / 100.0f);
   Serial.printf(" GNSS  fix=%s(%u)  sats=%u  lat=%.6f  lon=%.6f  alt=%.1f m\n",
                 fixName(f.gnssFix), f.gnssFix, f.numSats,
                 f.lat_e6 / 1e6, f.lon_e6 / 1e6, f.alt_dm / 10.0f);

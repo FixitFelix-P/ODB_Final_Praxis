@@ -97,6 +97,11 @@ static void vnDispatchBin2() {
   if (vnBinCrc(&binBuf[1], BIN2_LEN - 1) != 0) return;
   if (binBuf[1] != 0x08 || binBuf[2] != 0xB8 || binBuf[3] != 0x00) return;
 
+  // Message layout (VN-200 ICD, GNSS group 0x08, field selector 0x00B8):
+  //   [0] 0xFA  [1] group 0x08  [2-3] fields 0x00B8 (NumSats,Fix,PosLla,VelNed)
+  //   [4] NumSats u8   [5] GnssFix u8
+  //   [6-13] lat f64   [14-21] lon f64   [22-29] alt f64
+  //   [30-33] velN f32 [34-37] velE f32  [38-41] velD f32   [42-43] CRC-16
   double lat, lon, alt;
   float  vN, vE, vD;
   memcpy(&lat, &binBuf[6],  8);
