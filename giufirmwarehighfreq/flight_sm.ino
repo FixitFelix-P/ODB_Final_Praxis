@@ -3,7 +3,38 @@
 FlightState flightState  = FS_UNARMED;
 uint32_t    flightStartMs = 0;   // set when ARMED → FLIGHT; used by airbrake timer
 
+// True once the OBC has handshaken with the sequencer at boot.
+// See OPTO_BOOT_SYNC_TICKS in config.h.
+static bool sequencerSynced = false;
+
 void flightSMUpdate(bool optoHigh, float ax, float ay, float az) {
+  // ── Boot-sync gate ────────────────────────────────────────
+  // Block all transitions until OPTO has been stable long enough to
+  // know whether the sequencer is driving the line.  Then seed
+  // flightState from the level we observed so the SM advances on the
+  // NEXT real edge, not the pull-up default.
+  if (!sequencerSynced) {
+    static uint8_t syncCnt  = 0;
+    static bool    syncLvl  = false;
+    static bool    syncInit = false;
+    if (!syncInit) {
+      syncLvl  = optoHigh;
+      syncCnt  = 1;
+      syncInit = true;
+      return;
+    }
+    if (optoHigh == syncLvl) {
+      if (++syncCnt >= OPTO_BOOT_SYNC_TICKS) {
+        flightState     = syncLvl ? FS_ARMED : FS_UNARMED;
+        sequencerSynced = true;
+      }
+    } else {
+      syncLvl = optoHigh;
+      syncCnt = 1;
+    }
+    return;
+  }
+
   // Debounce counters — each transition requires OPTO_DEBOUNCE_TICKS
   // consecutive matching readings.  Resets to 0 on any non-matching reading
   // so a single glitch (EMI, vibration) cannot advance the state machine.
@@ -50,8 +81,10 @@ void flightSMUpdate(bool optoHigh, float ax, float ay, float az) {
   }
 }
 
-// One bit per state; exactly one bit set at a time.
-// b0=UNARMED  b1=ARMED  b2=FLIGHT  b3=PARACHUTE  b4=TOUCHDOWN
+// b0..b4: one-hot FlightState
+// b5: 1 once the OBC has synced with the sequencer's OPTO line
 uint8_t flightStateFlags() {
-  return (uint8_t)(1u << (uint8_t)flightState);
+  uint8_t f = (uint8_t)(1u << (uint8_t)flightState);
+  if (sequencerSynced) f |= 0x20;
+  return f;
 }

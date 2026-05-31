@@ -69,15 +69,22 @@ static void vnParseYMR(const char* sentence) {
   char* star = strchr(work, '*');
   if (star) *star = '\0';
   float mx, my, mz;
-  int n = sscanf(work, "$VNYMR,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f",
+  unsigned int status = 0;
+  // Trailing ",S%x" matches the INS Status word appended by Reg 30
+  // (AsciiAppendStatus=Ins) — format "$VNYMR,...,S<4hex>*CS". It is OPTIONAL:
+  // if the firmware doesn't append it, sscanf returns 12 and attitude still
+  // parses. NEVER gate the control data (accel/gyro) on the status field.
+  int n = sscanf(work, "$VNYMR,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,S%x",
                  &vnYaw, &vnPitch, &vnRoll,
                  &mx, &my, &mz,
                  &vnAccX, &vnAccY, &vnAccZ,
-                 &vnGyroX, &vnGyroY, &vnGyroZ);
-  if (n == 12) {
+                 &vnGyroX, &vnGyroY, &vnGyroZ,
+                 &status);
+  if (n >= 12) {
     vnOK     = true;
     vnLastRx = millis();
     vnAsciiCount++;
+    if (n >= 13) vnInsStatus = (uint16_t)status;   // INS status when appended
   }
 }
 
@@ -176,6 +183,14 @@ static void vnConfigureHighFreq() {
   vnSendCmd(buf);
   delay(50); vnDrain(50);
 
+  // Reg 30 (Communication Protocol Control): append the INS Status word to all
+  // ASCII messages. Fields: AsciiAppendCount=0, AsciiAppendStatus=2 (Ins),
+  // SpiAppendCount=0, SpiAppendStatus=0, AsciiChecksum=1 (8-bit XOR, what the
+  // parser uses), SpiChecksum=3, ErrorMode=1 — all ICD defaults except field 1.
+  // VNYMR then reads "$VNYMR,<...>,S<4hex>*CS"; parsed in vnParseYMR.
+  vnSendCmd("VNWRG,30,0,2,0,0,1,3,1");
+  delay(50); vnDrain(50);
+
   snprintf(buf, sizeof(buf), "VNWRG,76,1,%u,08,00B8", (unsigned)VN_BIN_GPS_DIV);
   vnSendCmd(buf);
   delay(50); vnDrain(50);
@@ -201,6 +216,11 @@ void vnInitSerial() {
 
 // ── Per-second rate counter (call once per loop tick) ─────────
 void vnRateUpdate(uint32_t now) {
+  // Freshness watchdog: if the INS has gone quiet, drop vnOK so consumers
+  // (canard controller) fail safe instead of acting on frozen attitude/rate.
+  // vnOK is re-asserted by the parser as soon as a valid frame arrives again.
+  if (vnOK && vnLastRx != 0 && (now - vnLastRx) > VN_STALE_MS) vnOK = false;
+
   static uint32_t tRate = 0, lastAscii = 0, lastBin = 0;
   if (now - tRate >= 1000) {
     vnAsciiHz = vnAsciiCount - lastAscii;

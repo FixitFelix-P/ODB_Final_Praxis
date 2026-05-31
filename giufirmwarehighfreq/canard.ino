@@ -35,9 +35,13 @@ void canardUpdate(uint32_t now) {
   static float    prevVnRoll  = 0.0f;
   static bool     initialized = false;
 
-  // Active only in FLIGHT and after the 4 s settling delay
+  // Active only in FLIGHT, after the 4 s settling delay, and while the VN-200 is
+  // delivering fresh data. If the INS goes stale (vnOK cleared by the freshness
+  // watchdog) the loop drops into the inactive branch below → canard held at
+  // neutral, integrator reset — never actuate on frozen attitude/rate.
   bool active = (flightState == FS_FLIGHT) &&
-                ((now - flightStartMs) >= CANARD_FLIGHT_DELAY_MS);
+                ((now - flightStartMs) >= CANARD_FLIGHT_DELAY_MS) &&
+                vnOK;
 
   if (!active) {
     integratorState = 0.0f;

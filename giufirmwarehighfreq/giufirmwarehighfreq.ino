@@ -45,7 +45,12 @@ void loop() {
   static uint32_t tLoop = 0;
   uint32_t now = millis();
   if (now - tLoop < LOOP_TICK_MS) return;
-  tLoop = now;
+  // Fixed-rate scheduling: advance by exactly one tick so the control loop holds
+  // ~40 Hz instead of drifting with the body's execution time. If a long stall
+  // (SD erase, blocking baro read) left us more than a tick behind, resync to
+  // now rather than burst-running several ticks to catch up.
+  tLoop += LOOP_TICK_MS;
+  if (now - tLoop > LOOP_TICK_MS) tLoop = now;
 
   bool optoHigh = (digitalRead(OPTO_PIN) == HIGH);
 

@@ -21,11 +21,9 @@ static bool inaPresent() {
 void initSensors() {
   Wire.begin();
   Wire.setClock(400000);
-  Wire.setDefaultTimeout(I2C_TIMEOUT_US);   // prevent infinite hang on bus fault
   Wire1.setSDA(17); Wire1.setSCL(16);
   Wire1.begin();
   Wire1.setClock(400000);
-  Wire1.setDefaultTimeout(I2C_TIMEOUT_US);
 
   inaOK = inaPresent();
   if (inaOK) {

@@ -49,19 +49,35 @@
 #define GAIN_SCHED_V2  200.0f
 
 // ── Airbrakes (SERVO2_PIN) ────────────────────────────────────
-// TODO: calibrate AIRBRAKE_PULSE_NEUTRAL on the bench.
-//       Physical closed position ≠ 1500 µs — measure mechanically.
-//       Maximum deployment is AIRBRAKE_ANGLE_MAX_DEG degrees from NEUTRAL.
-#define AIRBRAKE_PULSE_NEUTRAL  1500  // µs — placeholder, requires bench calibration
-#define AIRBRAKE_ANGLE_MAX_DEG    30  // degrees from neutral at full open
+// Bench-calibrated mechanical endpoints:
+//   1290 µs → fermé / fully closed (drag-neutral, flush with body)
+//   1700 µs → ouvert / fully open  (maximum deployment)
+// The trajectory table in airbrake.ino schedules deployment in degrees
+// 0..AIRBRAKE_ANGLE_MAX_DEG; firmware interpolates linearly between
+// CLOSED and OPEN, so AIRBRAKE_ANGLE_MAX_DEG is the table's "full open"
+// reference, not a true mechanical angle.
+#define AIRBRAKE_PULSE_CLOSED  1290   // µs — bench-calibrated shut
+#define AIRBRAKE_PULSE_OPEN    1700   // µs — bench-calibrated open
+#define AIRBRAKE_ANGLE_MAX_DEG    30  // "full deployment" reference for the table
 
 // ── LoRa ──────────────────────────────────────────────────────
+// Band choice: the EU 869.4–869.65 MHz sub-band allows up to 500 mW ERP at
+// 10% duty cycle — far better for a downlink than the 25 mW / 1% general band.
+// The RFM95W maxes out at +20 dBm (100 mW), well under the 500 mW cap.
+//   • Centre 869.525 MHz (middle of the 250 kHz sub-band).
+//   • BW250 keeps the occupied bandwidth inside 869.4–869.65 (BW500 would spill
+//     out of the high-power allocation, so it is NOT usable here).
+//   • SF7/CR4-5 → ~51 ms airtime for the 50 B frame; at LORA_TX_MS=700 that is
+//     ~7.3% duty, safely under the 10% limit. (See initLoRa() for the registers.)
 #define LORA_CS            10
 #define LORA_RST            9
 #define LORA_DIO0          25
-#define LORA_FREQ_MHZ    868.0
-#define LORA_TX_POWER_DBM  20
-#define LORA_MODEM_CONFIG  RH_RF95::Bw500Cr45Sf128
+#define LORA_FREQ_MHZ      869.525   // centre of the 869.4–869.65 MHz hi-power band
+#define LORA_TX_POWER_DBM  20        // 100 mW (RFM95W max) — << 500 mW band limit
+// SX1276 RegModemConfig1/2/3 for BW250 / CR4-5 / SF7, explicit header, CRC on.
+#define LORA_MODEM_REG_1D  0x82
+#define LORA_MODEM_REG_1E  0x74
+#define LORA_MODEM_REG_26  0x04
 
 // ── SD ────────────────────────────────────────────────────────
 #define SD_CS    38
@@ -84,7 +100,21 @@
 
 // ── Timing ────────────────────────────────────────────────────
 #define LOOP_TICK_MS  25
-#define LORA_TX_MS   100
+// LoRa cadence. Airtime is ~51 ms (BW250/SF7, 50 B frame) and must stay under the
+// 10% duty-cycle limit of the 869.4–869.65 MHz band (hard floor ≈ 513 ms).
+//   LORA_TX_MS      — ARMED and beyond: full-rate flight telemetry.
+//                     700 ms → ~1.43 Hz → ~7.3% duty.
+//   LORA_TX_MS_IDLE — UNARMED on the pad: slow health heartbeat (same frame,
+//                     sent less often). 2000 ms → 0.5 Hz → ~2.6% duty.
+// Both modes send the identical frame, so the receiver needs no changes.
+#define LORA_TX_MS       700
+#define LORA_TX_MS_IDLE  2000
+
+// ── VN-200 freshness watchdog ─────────────────────────────────
+// If no valid VNYMR/binary frame arrives within this window, vnOK is cleared and
+// the canard controller fails safe to neutral. At 40 Hz a healthy link refreshes
+// every ~25 ms, so 200 ms = 8 missed frames before we declare the INS stale.
+#define VN_STALE_MS  200
 
 // ── Opto debounce ─────────────────────────────────────────────
 // Require this many consecutive matching readings before accepting
@@ -92,10 +122,20 @@
 // EMI/vibration glitches from the motor, short enough to catch real events.
 #define OPTO_DEBOUNCE_TICKS  3
 
-// ── I2C watchdog ──────────────────────────────────────────────
-// Teensy Wire library: if a transaction hangs for this long it
-// returns an error instead of blocking forever.
-#define I2C_TIMEOUT_US  5000   // 5 ms (400 kHz bus, longest legal frame ≈ 0.5 ms)
+// ── Sequencer boot-sync handshake ─────────────────────────────
+// Teensy's INPUT_PULLUP on OPTO_PIN reads HIGH whenever the sequencer
+// isn't actively driving LOW (sequencer late to boot, wire loose, etc.).
+// Without a sync gate the SM would see HIGH at boot, debounce it after
+// 75 ms, and falsely arm itself before the user touched anything.
+//
+// We wait until the (raw) OPTO level has been STABLE for this many ticks,
+// then seed flightState from that level:
+//   stable LOW  → sequencer is in STANDBY/unarmed → start FS_UNARMED
+//   stable HIGH → sequencer was already armed at OBC power-up
+//                 (per design: the sequencer normally boots before the OBC)
+//                 → start FS_ARMED so the next falling edge means FLIGHT.
+// 20 × 25 ms = 500 ms covers sequencer-boot lag (I2C + LED self-test).
+#define OPTO_BOOT_SYNC_TICKS  20
 
 // ── SD power-fail protection ──────────────────────────────────
 // Pre-allocate a contiguous FAT chain at startup so power loss
@@ -140,15 +180,17 @@ enum FlightState : uint8_t {
 #define TOUCHDOWN_G_MAX   11.5f
 #define TOUCHDOWN_HOLD_MS 2000
 
-// ── LoRa frame (56 B) ─────────────────────────────────────────
+// ── LoRa frame (50 B) ─────────────────────────────────────────
+// Streamed subset only. t_ms, canard_deg and airbrake_deg are intentionally NOT
+// downlinked (they remain in the full-rate SD log). insStatus is populated from
+// the VN-200 INS Status word via the Reg 30 ASCII append (see vn200.ino).
 #pragma pack(1)
 struct LoRaFrame {
-  uint32_t t_ms;
-  uint8_t  flags;        // b0=cam1 b1=cam2 b2=buz b3=opto b4=inaOK b5=bmpOK b6=sdOK b7=vnOK
-  uint8_t  flightFlags;  // b0=unarmed b1=armed b2=flight b3=parachute b4=touchdown
-  int8_t   canard_deg;   // canard deflection (degrees, signed)
-  int8_t   airbrake_deg; // airbrake angle from neutral (degrees, 0..30)
-  uint16_t insStatus;
+  uint8_t  flags;        // b0=cam1 b1=cam2 b2=buz b3=optoHigh b4=inaOK b5=bmpOK b6=sdOK b7=vnOK
+  uint8_t  flightFlags;  // b0=unarmed b1=armed b2=flight b3=parachute b4=touchdown b5=seqSynced
+  uint16_t insStatus;    // VN-200 INS Status: b0-1 Mode (0=NotTracking
+                         // 1=Aligning 2=Tracking 3=GnssLost), b2=GnssFix,
+                         // b4=ImuErr b5=MagPresErr b6=GnssErr
   int16_t  bmp_temp_c100;
   uint16_t bmp_pres_h10;
   uint16_t bus_mV[3];

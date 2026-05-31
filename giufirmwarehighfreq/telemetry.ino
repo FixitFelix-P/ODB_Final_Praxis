@@ -35,14 +35,17 @@ void initSD() {
       Serial.println("WARN: SD preAllocate failed — FAT not pre-allocated");
     }
 
-    logFile.println("t_ms,CAM1,CAM2,BUZZER,OPTO,"
+    // opto_high: raw OPTO_PIN level (1 = HIGH = sequencer armed or deployed,
+    //            0 = LOW = sequencer unarmed or in flight).
+    // seq_synced: 1 once the OBC's flight SM has handshaken with the sequencer.
+    logFile.println("t_ms,CAM1,CAM2,BUZZER,opto_high,"
                     "canard_deg,airbrake_deg,"
                     "CH1_bus_V,CH1_cur_mA,CH2_bus_V,CH2_cur_mA,"
                     "CH3_bus_V,CH3_cur_mA,temp_C,pressure_hPa,altitude_m,"
                     "ins_mode,yaw,pitch,roll,gyroX,gyroY,gyroZ,"
                     "gnssFix,numSats,vn_lat,vn_lon,vn_alt,velN,velE,velD,"
                     "vnAsciiHz,vnBinHz,"
-                    "fs_unarmed,fs_armed,fs_flight,fs_parachute,fs_touchdown");
+                    "fs_unarmed,fs_armed,fs_flight,fs_parachute,fs_touchdown,seq_synced");
   }
   // logFile stays open for the session — sdLog() writes directly into it.
 }
@@ -86,7 +89,7 @@ void sdLog(uint32_t now, bool optoHigh,
   logFile.print(cam1On);                 logFile.print(',');
   logFile.print(cam2On);                 logFile.print(',');
   logFile.print(buzzerOn);               logFile.print(',');
-  logFile.print(!optoHigh);             logFile.print(',');
+  logFile.print(optoHigh ? 1 : 0);      logFile.print(',');
   logFile.print(canardAngleDeg, 2);      logFile.print(',');
   logFile.print(airbrakeAngleDeg, 2);    logFile.print(',');
   logFile.print(busV[0], 3);             logFile.print(',');
@@ -119,7 +122,8 @@ void sdLog(uint32_t now, bool optoHigh,
   logFile.print((ff >> 1) & 1);         logFile.print(',');
   logFile.print((ff >> 2) & 1);         logFile.print(',');
   logFile.print((ff >> 3) & 1);         logFile.print(',');
-  logFile.println((ff >> 4) & 1);
+  logFile.print((ff >> 4) & 1);         logFile.print(',');
+  logFile.println((ff >> 5) & 1);
 
   // ── Periodic directory-entry sync ───────────────────────────
   // sync() updates the file-size field so at most SD_SYNC_ROWS × LOOP_TICK_MS
@@ -138,9 +142,12 @@ void initLoRa() {
   digitalWrite(LORA_RST, LOW);  delay(10);
   digitalWrite(LORA_RST, HIGH); delay(10);
   if (rf95.init()) {
-    rf95.setModemConfig(LORA_MODEM_CONFIG);
+    // BW250/CR4-5/SF7 (custom — RadioHead has no BW250 preset) so the occupied
+    // bandwidth fits inside the 869.4–869.65 MHz high-power sub-band.
+    RH_RF95::ModemConfig cfg = { LORA_MODEM_REG_1D, LORA_MODEM_REG_1E, LORA_MODEM_REG_26 };
+    rf95.setModemRegisters(&cfg);
     rf95.setFrequency(LORA_FREQ_MHZ);
-    rf95.setTxPower(LORA_TX_POWER_DBM, false);
+    rf95.setTxPower(LORA_TX_POWER_DBM, false);   // PA_BOOST → 100 mW
     loraOK = true;
   }
 }
@@ -149,22 +156,24 @@ void loraTransmit(uint32_t now, bool optoHigh,
                   float* busV, float* curMA,
                   float bmpTemp, float bmpPres, float bmpAlt) {
   static uint32_t tLora = 0;
-  if (!loraOK || (now - tLora < LORA_TX_MS)) return;
+  // Two cadences, one frame: a slow health heartbeat while UNARMED (on the pad —
+  // lets you watch battery, GPS fix/sat count and baro at ~0.5 Hz without
+  // hammering the channel), then full rate once ARMED and through the rest of the
+  // flight. Only the interval changes, so the receiver is unaffected.
+  uint32_t interval = (flightState == FS_UNARMED) ? LORA_TX_MS_IDLE : LORA_TX_MS;
+  if (!loraOK || (now - tLora < interval)) return;
   tLora = now;
 
   LoRaFrame f;
-  f.t_ms        = now;
   f.flags       = ((cam1On    ? 1 : 0)      )
                 | ((cam2On    ? 1 : 0) << 1 )
                 | ((buzzerOn  ? 1 : 0) << 2 )
-                | ((!optoHigh ? 1 : 0) << 3 )
+                | ((optoHigh  ? 1 : 0) << 3 )
                 | ((inaOK     ? 1 : 0) << 4 )
                 | ((bmpOK     ? 1 : 0) << 5 )
                 | ((sdOK      ? 1 : 0) << 6 )
                 | ((vnOK      ? 1 : 0) << 7 );
   f.flightFlags  = flightStateFlags();
-  f.canard_deg   = (int8_t)canardAngleDeg;
-  f.airbrake_deg = (int8_t)airbrakeAngleDeg;
   f.insStatus     = vnInsStatus;
   f.bmp_temp_c100 = (int16_t)(bmpTemp * 100.0f);
   f.bmp_pres_h10  = (uint16_t)(bmpPres * 10.0f);

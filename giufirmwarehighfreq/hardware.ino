@@ -109,9 +109,10 @@ void initHardware() {
   analogWriteResolution(16);
   analogWriteFrequency(SERVO1_PIN, SERVO_FREQ_HZ);
   analogWriteFrequency(SERVO2_PIN, SERVO_FREQ_HZ);
-  // Park both servos at their neutral positions before any control loop starts
+  // Park both servos before any control loop starts: canard at mechanical
+  // neutral, airbrake fully closed.
   servoWriteUs(SERVO1_PIN, CANARD_PULSE_NEUTRAL);
-  servoWriteUs(SERVO2_PIN, AIRBRAKE_PULSE_NEUTRAL);
+  servoWriteUs(SERVO2_PIN, AIRBRAKE_PULSE_CLOSED);
 
   for (uint8_t i = 0; i < LED_COUNT; i++) {
     pinMode(LED_PINS[i], OUTPUT);
@@ -129,7 +130,10 @@ void ledStartupSequence() {
     digitalWrite(LED_PINS[i], LOW);
     delay(LED_STEP_MS);
   }
-  delay(LED_ON_MS - (uint32_t)(LED_COUNT * LED_STEP_MS));
+  // Hold for the remainder of LED_ON_MS. Guard the subtraction: if the cascade
+  // already exceeds LED_ON_MS the unsigned result would wrap to a ~49-day delay.
+  uint32_t cascadeMs = (uint32_t)LED_COUNT * LED_STEP_MS;
+  if (LED_ON_MS > cascadeMs) delay(LED_ON_MS - cascadeMs);
   for (uint8_t i = 0; i < LED_COUNT; i++) {
     digitalWrite(LED_PINS[i], HIGH);
     delay(LED_STEP_MS);

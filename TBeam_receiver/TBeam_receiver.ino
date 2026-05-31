@@ -1,4 +1,4 @@
-// LilyGO TTGO T-Beam v1.2 — LoRa receiver for GIU_firmware LoRaFrame (54 B)
+// LilyGO TTGO T-Beam v1.2 — LoRa receiver for GIU_firmware LoRaFrame (50 B)
 //
 // ┌─ Board pinout (T-Beam v1.2, verified) ───────────────────────────┐
 // │  SX1276 LoRa   : CS=18  RST=23  DIO0=26  SCK=5  MISO=19  MOSI=27 │
@@ -25,9 +25,13 @@
 #define LORA_MOSI  27
 
 // ── Must match transmitter (giufirmwarehighfreq.ino) ──────────
-#define LORA_FREQ_MHZ     868.0
+// 869.525 MHz, BW250/CR4-5/SF7 — fits the 869.4–869.65 MHz high-power sub-band.
+#define LORA_FREQ_MHZ      869.525
 #define LORA_TX_POWER_DBM  20
-#define LORA_MODEM_CONFIG  RH_RF95::Bw500Cr45Sf128   // fast modem → 15 Hz OK
+// SX1276 RegModemConfig1/2/3 for BW250 / CR4-5 / SF7 (RadioHead has no preset).
+#define LORA_MODEM_REG_1D  0x82
+#define LORA_MODEM_REG_1E  0x74
+#define LORA_MODEM_REG_26  0x04
 
 // ── AXP192 PMU (I2C) ──────────────────────────────────────────
 #define AXP192_ADDR        0x34
@@ -43,15 +47,12 @@
 
 #define LED_PIN  4
 
-// ── Receiver frame (must be identical to config.h LoRaFrame, 56 B) ───
+// ── Receiver frame (must be identical to config.h LoRaFrame, 50 B) ───
 #pragma pack(1)
 struct LoRaFrame {
-  uint32_t t_ms;
   uint8_t  flags;        // b0=cam1 b1=cam2 b2=buz b3=opto b4=inaOK b5=bmpOK b6=sdOK b7=vnOK
-  uint8_t  flightFlags;  // b0=unarmed b1=armed b2=flight b3=parachute b4=touchdown
-  int8_t   canard_deg;
-  int8_t   airbrake_deg;
-  uint16_t insStatus;
+  uint8_t  flightFlags;  // b0=unarmed b1=armed b2=flight b3=parachute b4=touchdown b5=seqSynced
+  uint16_t insStatus;    // b0-1 Mode b2=GnssFix b4=ImuErr b5=MagPresErr b6=GnssErr
   int16_t  bmp_temp_c100;
   uint16_t bmp_pres_h10;
   uint16_t bus_mV[3];
@@ -145,10 +146,11 @@ void setup() {
     Serial.println("ERROR: rf95.init() failed — check LoRa wiring.");
     while (true) { digitalWrite(LED_PIN, !digitalRead(LED_PIN)); delay(250); }
   }
-  rf95.setModemConfig(LORA_MODEM_CONFIG);
+  RH_RF95::ModemConfig cfg = { LORA_MODEM_REG_1D, LORA_MODEM_REG_1E, LORA_MODEM_REG_26 };
+  rf95.setModemRegisters(&cfg);
   rf95.setFrequency(LORA_FREQ_MHZ);
   rf95.setTxPower(LORA_TX_POWER_DBM, false);   // PA_BOOST
-  Serial.printf("RFM95 ready — %.1f MHz, BW500/CR4-5/SF7, listening...\n",
+  Serial.printf("RFM95 ready — %.3f MHz, BW250/CR4-5/SF7, listening...\n",
                 LORA_FREQ_MHZ);
 }
 
@@ -168,11 +170,25 @@ static const char* fixName(uint8_t f) {
   }
 }
 
+// VN-200 INS Status mode (bits 0-1 of insStatus)
+static const char* insModeName(uint8_t m) {
+  switch (m) {
+    case 0: return "NotTracking";
+    case 1: return "Aligning";
+    case 2: return "Tracking";
+    case 3: return "GnssLost";
+    default: return "?";
+  }
+}
+
 static void printFrame(const LoRaFrame& f, int16_t rssi, int16_t snr) {
-  Serial.printf("--- frame t=%lums  RSSI=%d dBm  SNR=%d dB ---\n",
-                (unsigned long)f.t_ms, rssi, snr);
-  Serial.printf(" flags=0x%02X  flightFlags=0x%02X  canard=%d°  airbrake=%d°  insStatus=0x%04X\n",
-                f.flags, f.flightFlags, f.canard_deg, f.airbrake_deg, f.insStatus);
+  Serial.printf("--- frame  RSSI=%d dBm  SNR=%d dB ---\n", rssi, snr);
+  Serial.printf(" flags=0x%02X  flightFlags=0x%02X\n", f.flags, f.flightFlags);
+  Serial.printf(" INS   status=0x%04X  mode=%s%s%s%s\n",
+                f.insStatus, insModeName(f.insStatus & 0x03),
+                (f.insStatus & (1u << 4)) ? " IMU_ERR"     : "",
+                (f.insStatus & (1u << 5)) ? " MAGPRES_ERR" : "",
+                (f.insStatus & (1u << 6)) ? " GNSS_ERR"    : "");
   Serial.printf(" BMP   temp=%.2f°C  pres=%.1f hPa\n",
                 f.bmp_temp_c100 / 100.0f, f.bmp_pres_h10 / 10.0f);
   for (uint8_t ch = 0; ch < 3; ch++) {
