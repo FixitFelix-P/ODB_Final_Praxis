@@ -41,7 +41,7 @@ void initSD() {
     logFile.println("t_ms,CAM1,CAM2,BUZZER,opto_high,"
                     "canard_deg,airbrake_deg,"
                     "CH1_bus_V,CH1_cur_mA,CH2_bus_V,CH2_cur_mA,"
-                    "CH3_bus_V,CH3_cur_mA,temp_C,pressure_hPa,altitude_m,"
+                    "CH3_bus_V,CH3_cur_mA,temp_C,pressure_hPa,"
                     "ins_mode,yaw,pitch,roll,gyroX,gyroY,gyroZ,"
                     "gnssFix,numSats,vn_lat,vn_lon,vn_alt,velN,velE,velD,"
                     "vnAsciiHz,vnBinHz,"
@@ -64,7 +64,7 @@ void sdShutdown() {
 
 void sdLog(uint32_t now, bool optoHigh,
            float* busV, float* curMA,
-           float bmpTemp, float bmpPres, float bmpAlt) {
+           float bmpTemp, float bmpPres) {
   if (!sdOK) return;
 
   // ── Low-voltage protection (EMA-filtered) ───────────────────
@@ -100,7 +100,6 @@ void sdLog(uint32_t now, bool optoHigh,
   logFile.print(curMA[2], 2);            logFile.print(',');
   logFile.print(bmpTemp, 2);             logFile.print(',');
   logFile.print(bmpPres, 2);             logFile.print(',');
-  logFile.print(bmpAlt, 1);              logFile.print(',');
   logFile.print(vnInsStatus & 0x03);     logFile.print(',');
   logFile.print(vnYaw, 2);               logFile.print(',');
   logFile.print(vnPitch, 2);             logFile.print(',');
@@ -154,7 +153,7 @@ void initLoRa() {
 
 void loraTransmit(uint32_t now, bool optoHigh,
                   float* busV, float* curMA,
-                  float bmpTemp, float bmpPres, float bmpAlt) {
+                  float bmpTemp, float bmpPres) {
   // Permanent shut-off: TELEM_OFF_AFTER_TD_MS after a confirmed touchdown, sleep
   // the radio (real power-down) and stop transmitting to save battery for the
   // recovery search. FS_TOUCHDOWN is terminal, so this never un-latches in flight.

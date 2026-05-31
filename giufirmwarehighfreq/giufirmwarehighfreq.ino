@@ -55,14 +55,14 @@ void loop() {
   bool optoHigh = (digitalRead(OPTO_PIN) == HIGH);
 
   float busV[3] = {0}, curMA[3] = {0};
-  float bmpTemp = 0, bmpPres = 0, bmpAlt = 0;
-  sensorsRead(busV, curMA, &bmpTemp, &bmpPres, &bmpAlt);
+  float bmpTemp = 0, bmpPres = 0;
+  sensorsRead(busV, curMA, &bmpTemp, &bmpPres);
 
   vnRateUpdate(now);
   flightSMUpdate(optoHigh, vnAccX, vnAccY, vnAccZ);
   canardUpdate(now);
   airbrakeUpdate(now);
 
-  sdLog(now, optoHigh, busV, curMA, bmpTemp, bmpPres, bmpAlt);
-  loraTransmit(now, optoHigh, busV, curMA, bmpTemp, bmpPres, bmpAlt);
+  sdLog(now, optoHigh, busV, curMA, bmpTemp, bmpPres);
+  loraTransmit(now, optoHigh, busV, curMA, bmpTemp, bmpPres);
 }

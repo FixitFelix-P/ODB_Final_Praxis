@@ -1,135 +1,107 @@
-Sequencer (ESP32) — Usage & Hardware Guide
-==========================================
+Sequencer — ESP32 — sequenceur
+==============================
 
-Overview
---------
-This sequencer firmware runs on an ESP32 dev board. The C++ in `sequencer.cpp`
-acts like a library; `sequenceur.ino` just calls `sequencer::init()` and
-`sequencer::tick()`. The sequencer is the recovery authority: it detects launch,
-decides when to deploy the parachute, and tells the on-board computer (OBC) which
-flight phase it is in over a single optocoupler line.
+ROLE
+----
+The recovery authority. It detects launch (jack pull), decides when to deploy
+the parachute, and tells the OBC which flight phase it is in via one optocoupler
+line. It runs INDEPENDENTLY of the OBC so recovery does not depend on the flight
+computer. The C++ in sequencer.cpp acts like a library; sequenceur.ino just calls
+sequencer::init() once and sequencer::tick() forever.
 
-Main behaviours (high level)
-----------------------------
-1) Power ON:
-   - Power LED is ON.
-   - State LED blinks slowly while unarmed (setup mode), steady once armed.
-   - On a normal ground boot an LED self-test walks each LED so wiring/polarity
-     can be checked by eye (RUN_LED_SELF_TEST_ON_BOOT).
+HARDWARE / PINS (edit in sequencer.h)
+-------------------------------------
+  PIN_JACK_DETECT_IN  18   jack-detect input (INPUT_PULLUP)
+  PIN_SERVO_PWM       21   parachute-bay door/actuator servo
+  PIN_LED_POWER       15   always on
+  PIN_LED_STATE       16   blinks unarmed, steady armed
+  PIN_LED_ACTUATOR    17   on once deployed
+  PIN_OPTO_OUT        45   single opto channel to the OBC (active-HIGH)
+  PIN_I2C_SDA / SCL    6 / 5   BMP390 (addr 0x77)
+Polarity flags (sequencer.h): JACK_REMOVED_ACTIVE_LEVEL, LED_ACTIVE_LOW.
 
-2) Arming:
-   - Jack starts OUT (input reads JACK_REMOVED_ACTIVE_LEVEL = LOW with the
-     current wiring) → STANDBY, unarmed.
-   - Insert the jack → the servo drives to LOCK (door closed) and the unit ARMS.
-     The State LED goes steady.
-   - Re-inserting the jack at any time is a CLEAN-SLATE re-arm: it resets the
-     flight state and wipes the in-flight EEPROM flags. This is what makes the
-     arming sequence safely re-doable across any number of ground reboots.
+DEPENDENCIES
+------------
+  - ESP32 board core (the servo uses the raw LEDC API, NOT ESP32Servo, which
+    hung in attach() on some core versions).
+  - Adafruit BMP3XX (+ Adafruit BusIO).
+  - EEPROM, Wire (built into the ESP32 core).
 
-3) Launch detection:
-   - While armed, the next jack removal (the launch pull) starts FLIGHT and the
-     flight clock.
+HOW THE CODE RUNS (nominal)
+---------------------------
+sequencer::init() runs once:
+  - Serial up, GPIOs configured, LEDs off, opto driven LOW.
+  - EEPROM.begin() FIRST, because the brown-out recovery decision reads the
+    persisted FLIGHT / SEPARATION flags (see RECOVERY below).
+  - Seed the jack state; attach the servo (raw LEDC, 50 Hz).
+  - Branch:
+      * RECOVERY (FLIGHT flag set, SEPARATION flag clear): resume FLIGHT, keep
+        the door LOCKED, skip the LED self-test (minimise downtime).
+      * NORMAL boot: wipe the in-flight flags, run the LED self-test, init the
+        BMP390, then arm from the jack (jack IN -> LOCK + armed; jack OUT ->
+        NEUTRAL + unarmed STANDBY).
 
-4) Parachute deployment (time measured from launch):
-   - t < WINDOW_T1_MS                     : locked, no deploy.
-   - WINDOW_T1_MS ≤ t < SEPARATION_T_MS   : barometric apogee detection is
-                                            allowed — the baro COMPLEMENTS the
-                                            ballistic time inside this window.
-   - t ≥ SEPARATION_T_MS                  : deploy at the nominal ballistic
-                                            apogee time.
-   - t ≥ WINDOW_T2_MS                     : hard fallback — force deploy.
-   - Barometric apogee = pressure minimum (altitude maximum): once the pressure
-     climbs APOGEE_DETECT_RISE_PA above the running minimum for
-     APOGEE_DETECT_CONFIRM_COUNT samples, the rocket is confirmed descending.
-   - The Actuator LED turns ON once separation is commanded (DEPLOYED).
+sequencer::tick() runs forever (a fast free loop; timing is by millis()):
+  1. Debounce the jack and detect edges:
+       jack INSERTED  -> armAndReset(): LOCK the door, arm, and CLEAN-SLATE the
+         flight state + EEPROM flags. (In flight the jack is never re-inserted,
+         so this only ever runs on the ground -> the boot/arm sequence is
+         re-doable across reboots with no code change.)
+       jack PULLED while STANDBY+armed -> enterFlightState(): start the flight
+         clock, reset the apogee detector, drive the opto LOW.
+  2. samplePressure() at 10 Hz: logs pressure, and DURING FLIGHT runs the
+     barometric apogee detector (pressure-minimum tracking).
+  3. Deployment decision while in FLIGHT (see below).
+  4. updateOutputs(): LEDs + the opto line.
+  5. heartbeat(): one diagnostic line per second on serial.
 
-5) Brown-out / in-flight reset recovery:
-   - The FLIGHT and SEPARATION flags in EEPROM are the source of truth.
-   - If the unit resets with FLIGHT written but SEPARATION not yet written, that
-     is a reset DURING flight before deploy: the firmware resumes FLIGHT and
-     deploys on the FIRST of (a) barometric apogee, or (b)
-     RECOVERY_DEPLOY_TIMEOUT_MS after the reboot. The lost millis() clock is NOT
-     used, and the LED self-test is skipped to minimise downtime.
-   - If SEPARATION is already written, the chute is already out (rocket safe) or
-     it was a completed ground test → the unit cold-boots normally so it can be
-     re-armed. EEPROM_CLEAR_ON_BOOT must stay false for this to work.
+DEPLOYMENT LOGIC (time measured from launch)
+--------------------------------------------
+  Nominal flight:
+    t <  WINDOW_T1_MS (~7.2 s)            : locked.
+    WINDOW_T1_MS <= t < SEPARATION_T_MS   : barometric apogee MAY trigger deploy
+                                            (baro complements the ballistic time).
+    t >= SEPARATION_T_MS (9 s, nominal)   : deploy at the ballistic apogee time.
+    t >= WINDOW_T2_MS (~10.8 s)           : hard fallback, force deploy.
+  Apogee detector: deploy when pressure has risen APOGEE_DETECT_RISE_PA above its
+    running minimum for APOGEE_DETECT_CONFIRM_COUNT samples (rocket descending).
+  forceSeparation(): servo -> DEPLOY, set the SEPARATION flag, state -> DEPLOYED,
+    opto -> HIGH (drives the OBC to PARACHUTE). The servo is re-driven every tick.
 
-6) Opto output to the OBC (single channel, PIN_OPTO_OUT, active-HIGH):
-   - STANDBY unarmed → LOW
-   - STANDBY armed   → HIGH  (rising edge → OBC UNARMED → ARMED)
-   - FLIGHT          → LOW   (falling edge → OBC ARMED   → FLIGHT)
-   - DEPLOYED        → HIGH  (rising edge → OBC FLIGHT   → PARACHUTE)
-   The OBC's airbrakes are scheduled to be fully retracted before WINDOW_T1_MS
-   so they are flush with the body when the chute deploys.
-
-Dependencies (Arduino)
-----------------------
-1) ESP32 board support (Espressif). The servo is driven with the raw LEDC API,
-   so ESP32Servo is NOT required (it hung in attach() on some core versions).
-2) Adafruit BMP3XX (pulls in Adafruit BusIO).
-3) EEPROM (built-in for the ESP32 core).
-4) Wire (built-in).
-
-Hardware requirements
----------------------
-- ESP32 dev board
-- Adafruit BMP390 breakout (I2C) — used for apogee detection AND logging
-- Servo for the parachute-bay door/actuator (own supply recommended)
-- Jack-detect input (level-shift / opto if needed)
-- 3 LEDs + resistors: Power (always on), State (blink unarmed / steady armed),
-  Actuator (on when deployed)
-- Common ground between ESP32, BMP390, servo, opto, and LEDs
-
-Pin assignment (edit in sequencer.h)
+BROWN-OUT / IN-FLIGHT RESET RECOVERY
 ------------------------------------
-- PIN_JACK_DETECT_IN
-- PIN_SERVO_PWM
-- PIN_LED_POWER
-- PIN_LED_STATE
-- PIN_LED_ACTUATOR
-- PIN_OPTO_OUT
-- PIN_I2C_SDA, PIN_I2C_SCL
+The persisted flags are the source of truth (NOT the jack):
+  FLIGHT set & SEPARATION clear  -> reset happened in flight before deploy ->
+    resume FLIGHT. The lost millis() clock is NOT trusted: deploy on the FIRST of
+    (a) barometric apogee, or (b) RECOVERY_DEPLOY_TIMEOUT_MS after the reboot.
+  SEPARATION already set          -> chute already out (rocket safe) or a finished
+    ground test -> normal ground boot (re-arm with the jack as usual).
+EEPROM_CLEAR_ON_BOOT MUST stay false in flight builds, or recovery is disabled.
 
-Timing / behaviour constants (edit in sequencer.h)
---------------------------------------------------
-- SETUP_INDICATOR_PERIOD_MS       (State-LED blink half-period)
-- SEPARATION_T_MS                 (nominal ballistic apogee time)
-- WINDOW_T1_MS / WINDOW_T2_MS      (derived: earliest baro window / hard fallback)
-- APOGEE_DETECT_RISE_PA           (Pa above the minimum to confirm descent)
-- APOGEE_DETECT_CONFIRM_COUNT     (consecutive samples to confirm apogee)
-- RECOVERY_DEPLOY_TIMEOUT_MS      (backstop after an in-flight reset)
-- SERVO_LOCK_PULSE_US / SERVO_DEPLOY_PULSE_US / SERVO_NEUTRAL_PULSE_US
-- JACK_REMOVED_ACTIVE_LEVEL, LED_ACTIVE_LOW (wiring polarity)
+OPTO OUTPUT to the OBC (PIN_OPTO_OUT, active-HIGH)
+-------------------------------------------------
+  STANDBY unarmed -> LOW
+  STANDBY armed   -> HIGH   (rising edge -> OBC UNARMED -> ARMED)
+  FLIGHT          -> LOW    (falling edge -> OBC ARMED   -> FLIGHT)
+  DEPLOYED        -> HIGH   (rising edge -> OBC FLIGHT   -> PARACHUTE)
 
-I2C and BMP390 setup
---------------------
-  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
-  bmp.begin_I2C(BMP390_I2C_ADDRESS);
-- Use 0x77 or 0x76 to match your board's SDO.
-- I2C lines need pull-ups (usually on the breakout).
-- If the BMP390 is absent, baro apogee is disabled and deployment falls back to
-  the time-based logic (Tnominal / T2); recovery falls back to the timeout.
+TUNE BEFORE FLIGHT (see the "FLIGHT TUNABLES" banner in sequencer.h)
+-------------------------------------------------------------------
+  SEPARATION_T_MS (nominal ballistic apogee; WINDOW_T1/T2 derive from it),
+  APOGEE_DETECT_RISE_PA / APOGEE_DETECT_CONFIRM_COUNT, RECOVERY_DEPLOY_TIMEOUT_MS,
+  SERVO_LOCK_PULSE_US / SERVO_DEPLOY_PULSE_US (bench-calibrated), pin/polarity
+  constants, and EEPROM_CLEAR_ON_BOOT (= false for flight).
 
-EEPROM (ESP32 note)
--------------------
-ESP32 EEPROM persistence requires EEPROM.begin(size) once and EEPROM.commit()
-after updates; the code does both. EEPROM_CLEAR_ON_BOOT MUST be false for flight
-— the FLIGHT / SEPARATION flags are read back on boot for in-flight recovery and
-cannot be wiped every power-up.
+UPLOAD
+------
+  1. Open sequenceur/sequenceur.ino in the Arduino IDE.
+  2. Select your ESP32 board + port, install the libraries above.
+  3. Edit pins/constants in sequencer.h, then upload.
 
-Upload steps
-------------
-1) Open `sequenceur/sequenceur.ino` in the Arduino IDE.
-2) Select your ESP32 board and port.
-3) Install the libraries above.
-4) Edit pins/constants in `sequencer.h`.
-5) Upload.
-
-Safety notes
-------------
-- Servo at boot follows the boot decision: in-flight recovery keeps it LOCKED
-  until deploy; on a normal ground boot it goes to LOCK if the jack is in
-  (armed) or to NEUTRAL if the jack is out (unarmed).
-- Bench-verify the deploy timeline, the baro apogee threshold, and every output
-  before flight. The full launch→deploy sequence can be exercised on the bench;
+SAFETY
+------
+  Bench-verify the full launch -> deploy timeline, the baro apogee threshold, and
+  every output before flight. You can exercise the whole sequence on the bench;
   re-insert the jack afterwards to return to a clean armed state.
+
+See ../GUIDE.md for the system-level overview and the full flight sequence.

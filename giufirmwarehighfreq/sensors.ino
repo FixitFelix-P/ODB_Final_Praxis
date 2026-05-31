@@ -46,7 +46,7 @@ void initSensors() {
 }
 
 void sensorsRead(float* busV, float* curMA,
-                 float* bmpTemp, float* bmpPres, float* bmpAlt) {
+                 float* bmpTemp, float* bmpPres) {
   if (inaOK) {
     // INA3221 shunt/bus registers carry a signed value in bits [15:3]; the low 3
     // bits are status/reserved, hence ">> 3". Datasheet LSBs: shunt 40 µV/bit,
@@ -62,10 +62,13 @@ void sensorsRead(float* busV, float* curMA,
     for (uint8_t ch = 0; ch < 3; ch++) { busV[ch] = 0; curMA[ch] = 0; }
   }
 
-  *bmpTemp = 0; *bmpPres = 0; *bmpAlt = 0;
+  *bmpTemp = 0; *bmpPres = 0;
   if (bmpOK && bmp.performReading()) {
     *bmpTemp = bmp.temperature;
     *bmpPres = bmp.pressure / 100.0f;
-    *bmpAlt  = bmp.readAltitude(SEA_LEVEL_HPA);
+    // Altitude is NOT derived on the OBC: it is a pure function of pressure + QNH,
+    // computed on the ground (live dashboard + extract_log.py) where the launch
+    // QNH is known. Dropping readAltitude() also removes a 2nd blocking BMP
+    // conversion per tick — it internally re-samples (readPressure→performReading).
   }
 }

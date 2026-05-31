@@ -1,0 +1,69 @@
+Ground Station — LoRa receiver (T-Beam) + dashboard (serial_monitor.html)
+========================================================================
+
+ROLE
+----
+The ground segment. The LilyGO TTGO T-Beam receives the OBC's LoRa telemetry
+frames and prints them as human-readable lines to USB serial. The browser
+dashboard (../serial_monitor.html) reads that serial stream over Web Serial and
+turns it into a live display: 3D attitude, map, trajectory, charts, and a thrust
+estimate. The ground station is READ-ONLY — it never commands the rocket.
+
+PART 1 — RECEIVER FIRMWARE (TBeam_receiver.ino)
+-----------------------------------------------
+Hardware (T-Beam v1.2): SX1276 LoRa CS=18 RST=23 DIO0=26 SCK=5 MISO=19 MOSI=27;
+AXP192 PMU on I2C SDA=21 SCL=22 (addr 0x34); LED on GPIO 4.
+
+IMPORTANT: on the T-Beam the LoRa radio is powered through the AXP192 LDO2.
+setup() MUST enable LDO2 first or rf95.init() fails silently.
+
+Dependencies: ESP32 board core, RadioHead (RH_RF95).
+
+How the code runs (nominal):
+  setup():  enable AXP192 LDO2/LDO3/DCDC1 (power LoRa + peripherals), start SPI,
+            hardware-reset the SX1276, rf95.init(), then set the modem to match
+            the OBC EXACTLY: 869.525 MHz, BW250/CR4-5/SF7, 20 dBm. Then listen.
+  loop():   if a packet is available, recv() it; if its length == sizeof(LoRaFrame)
+            (56 B) decode and print the fields as labelled lines (frame/flags/
+            INS/BMP/INA/ATT/GYRO/ACCEL/GNSS/VEL) plus RSSI/SNR; otherwise print
+            an "unexpected length" warning. A once-per-second "[rate] N frames/s"
+            line reports the link rate. The LED blinks on each received frame.
+
+The receiver's modem config and frequency MUST stay identical to the OBC's
+(LORA_MODEM_REG_* and LORA_FREQ_MHZ in both sketches). If you change one, change
+both, or no frames decode.
+
+PART 2 — DASHBOARD (serial_monitor.html)
+----------------------------------------
+A single self-contained HTML file. Open it in **Chrome or Edge** (Web Serial is
+required; Firefox/Safari won't connect). It pulls three.js + Leaflet from a CDN,
+so the 3D view and map need internet; everything else (charts, decoding) works
+offline.
+
+Use:
+  1. Plug the T-Beam in by USB. Open serial_monitor.html in Chrome/Edge.
+  2. Click "Connect", pick the T-Beam port (baud 115200, the default).
+  3. Telemetry appears live. Set "Dry mass", "Wet mass", and "Sea-level P" at the
+     top for the thrust/altitude derivations. "Fullscreen" hides the browser
+     chrome. "Record CSV" logs the decoded stream to a file; "Clear charts"
+     resets the plots/trajectory.
+
+What the dashboard DERIVES on the ground (the OBC streams only raw sensor data):
+  - Thrust = m(t) * (a_long + g*sin gamma), where m(t) runs wet->dry over the
+    burn on the motor's propellant curve, a_long = d|v|/dt is the longitudinal
+    (flight-path) acceleration, and the gravity term is added back. Plotted over
+    a 4 s window that starts at the FLIGHT flag, behind the "ideal motor" curve.
+  - Baro altitude + AGL (from pressure + your sea-level setting), 3D trajectory
+    (ENU from lat/lon/alt), |V|, roll rate, flight-path angle.
+  - Colour cues: RSSI/SNR and GPS fix/sats go green/yellow/red by quality;
+    BATT1/BATT2 voltage green inside 6.6-7.8 V. Flight phase is tracked from the
+    firmware flightFlags byte.
+
+It PARSES the receiver's printed text via regex, so if you ever change the
+receiver's printFrame() output, update the regexes in the dashboard's REs{} block.
+
+Panels: Radio/INS, GNSS, Flight Phase, Velocity & roll rate, Accel (body),
+BMP390 — plus the 3D rocket (attitude), map, trajectory, thrust, and the
+altitude/velocity/acceleration/roll-rate charts.
+
+See ../GUIDE.md for the system-level overview and the full flight sequence.

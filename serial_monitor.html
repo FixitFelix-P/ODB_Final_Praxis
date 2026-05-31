@@ -322,9 +322,11 @@
   <section class="cards">
 
     <div class="card">
-      <h2>Radio</h2>
+      <h2>Radio / INS</h2>
       <div class="row"><span class="k">RSSI</span><span class="v big" id="rssi">—</span></div>
       <div class="row"><span class="k">SNR</span> <span class="v" id="snr">—</span></div>
+      <div class="row"><span class="k">INS</span> <span class="v" id="ins">—</span></div>
+      <div class="flags" id="flags" style="margin-top:8px"></div>
     </div>
 
     <div class="card">
@@ -336,11 +338,20 @@
       <div class="row"><span class="k">Alt (GPS)</span><span class="v" id="alt">—</span></div>
     </div>
 
-    <div class="card">
-      <h2>Attitude</h2>
-      <div class="row"><span class="k">Yaw</span>  <span class="v big" id="yaw">—</span></div>
-      <div class="row"><span class="k">Pitch</span><span class="v big" id="pit">—</span></div>
-      <div class="row"><span class="k">Roll</span> <span class="v big" id="rol">—</span></div>
+    <div class="card phase s-unarmed" id="phaseCard">
+      <h2>Flight Phase</h2>
+      <div class="phase-state"><span class="dot"></span><span id="phaseText">UNARMED</span></div>
+      <div class="phase-bar">
+        <div class="phase-step active" data-p="unarmed">unarm</div>
+        <div class="phase-step"        data-p="armed">armed</div>
+        <div class="phase-step"        data-p="launch">launch</div>
+        <div class="phase-step"        data-p="deployed">deploy</div>
+        <div class="phase-step"        data-p="touchdown">land</div>
+      </div>
+      <div class="row"><span class="k">armed @</span>    <span class="v" id="tArmed">—</span></div>
+      <div class="row"><span class="k">launch @</span>   <span class="v" id="tLaunch">—</span></div>
+      <div class="row"><span class="k">deploy @</span>   <span class="v" id="tDeployed">—</span></div>
+      <div class="row"><span class="k">touchdown @</span><span class="v" id="tTouchdown">—</span></div>
     </div>
 
     <div class="card">
@@ -363,29 +374,6 @@
       <div class="row"><span class="k">Pres</span><span class="v" id="pres">—</span></div>
       <div class="row"><span class="k">Alt baro</span><span class="v big" id="altBaro">—</span></div>
       <div class="row"><span class="k">AGL baro</span><span class="v" id="altAGL">—</span></div>
-    </div>
-
-    <div class="card phase s-unarmed" id="phaseCard">
-      <h2>Flight Phase</h2>
-      <div class="phase-state"><span class="dot"></span><span id="phaseText">UNARMED</span></div>
-      <div class="phase-bar">
-        <div class="phase-step active" data-p="unarmed">unarm</div>
-        <div class="phase-step"        data-p="armed">armed</div>
-        <div class="phase-step"        data-p="launch">launch</div>
-        <div class="phase-step"        data-p="deployed">deploy</div>
-        <div class="phase-step"        data-p="touchdown">land</div>
-      </div>
-      <div class="row"><span class="k">armed @</span>    <span class="v" id="tArmed">—</span></div>
-      <div class="row"><span class="k">launch @</span>   <span class="v" id="tLaunch">—</span></div>
-      <div class="row"><span class="k">deploy @</span>   <span class="v" id="tDeployed">—</span></div>
-      <div class="row"><span class="k">touchdown @</span><span class="v" id="tTouchdown">—</span></div>
-    </div>
-
-    <div class="card">
-      <h2>Flags / Status</h2>
-      <div class="flags" id="flags"></div>
-      <div class="row"><span class="k">INS status</span><span class="v" id="ins">—</span></div>
-      <!-- canard / airbrake are logged to SD only, not downlinked -->
     </div>
 
   </section>
@@ -860,7 +848,9 @@ function onLine(line) {
     // (ms since page load) as the chart / CSV time axis.
     currentFrame = { t: performance.now(), rssi: +m[1], snr: +m[2] };
     $('rssi').textContent = m[1] + ' dBm';
+    $('rssi').style.color = tierColor(+m[1], RSSI_GREEN, RSSI_YELLOW, true);
     $('snr').textContent  = m[2] + ' dB';
+    $('snr').style.color  = tierColor(+m[2], SNR_GREEN, SNR_YELLOW, true);
     frameCount++;
     $('frames').textContent = frameCount + ' frames';
   } else if ((m = REs.flags.exec(line))) {
@@ -904,10 +894,7 @@ function onLine(line) {
     const iEl = $('ina'+ch+'I'); if (iEl) iEl.textContent = (+m[3]).toFixed(1) + ' mA';
   } else if ((m = REs.att.exec(line))) {
     currentFrame.yaw = +m[1]; currentFrame.pit = +m[2]; currentFrame.rol = +m[3];
-    $('yaw').textContent = m[1] + '°';
-    $('pit').textContent = m[2] + '°';
-    $('rol').textContent = m[3] + '°';
-    update3D(+m[1], +m[2], +m[3]);
+    update3D(+m[1], +m[2], +m[3]);   // attitude is shown on the 3D rocket overlay
   } else if ((m = REs.gyro.exec(line))) {
     currentFrame.gx = +m[1]; currentFrame.gy = +m[2]; currentFrame.gz = +m[3];
     // Roll rate ≈ gz (body Z axis), rad/s → °/s.
@@ -938,6 +925,7 @@ function onLine(line) {
     fixEl.textContent = (FIXES[fix] || '?') + ' (' + fix + ')';
     fixEl.className = 'v big fix-' + fix;
     $('sats').textContent = m[2];
+    $('sats').style.color = tierColor(+m[2], SATS_GREEN, SATS_YELLOW, true);
     $('lat').textContent  = m[3];
     $('lon').textContent  = m[4];
     $('alt').textContent  = m[5] + ' m';
@@ -1034,6 +1022,15 @@ const TD_QUIET_MS = 3000;
 // Battery healthy-voltage band — BATT1/BATT2 show green inside, red outside.
 const BATT_OK_MIN_V = 6.6;
 const BATT_OK_MAX_V = 7.8;
+// Link / GNSS quality colour thresholds: green ≥ _GREEN, yellow ≥ _YELLOW, else red.
+const RSSI_GREEN = -100, RSSI_YELLOW = -115;   // dBm  (BW250/SF7 sensitivity ≈ -118)
+const SNR_GREEN  =    5, SNR_YELLOW  =   -5;    // dB   (SF7 demod limit ≈ -7.5)
+const SATS_GREEN =   25, SATS_YELLOW =   10;    // satellites: 25+ green, ~15 yellow, <10 red
+function tierColor(v, green, yellow, higherBetter) {
+  const ok   = higherBetter ? v >= green  : v <= green;
+  const warn = higherBetter ? v >= yellow : v <= yellow;
+  return ok ? 'var(--ok)' : (warn ? 'var(--warn)' : 'var(--err)');
+}
 
 function setPhase(p, t_ms) {
   const cur = PHASE_ORDER.indexOf(flightPhase);

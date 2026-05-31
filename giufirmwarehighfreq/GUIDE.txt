@@ -1,0 +1,124 @@
+OBC (On-Board Computer) — Teensy 4.1 — giufirmwarehighfreq
+==========================================================
+
+ROLE
+----
+The flight computer. It reads the VN-200 INS, runs the canard roll controller
+and the airbrake schedule, logs everything to the SD card, and downlinks
+telemetry over LoRa. It does NOT command recovery — the parachute is the
+sequencer's job (../sequenceur). The OBC only OBSERVES the flight phase via one
+optocoupler line and gates its control loops on it.
+
+This sketch is a multi-file Arduino program (all .ino files compile together):
+  config.h        #defines, LoRaFrame struct, FlightState enum, shared externs.
+  vn200.ino       VN-200 UART protocol: parser, high-rate config, INS-status
+                  append, freshness watchdog.
+  sensors.ino     INA3221 (3-channel power) + BMP390 (pressure/temperature).
+  hardware.ino    Servos (333 Hz), cameras, LEDs, buzzer, USB command shell,
+                  SD-dump commands (SIZE/DUMP/LIST).
+  flight_sm.ino   Opto-driven flight state machine + boot-sync + touchdown.
+  canard.ino      Canard LQI roll controller with 3-set airspeed gain schedule.
+  airbrake.ino    Time-table airbrake deployment.
+  telemetry.ino   SD CSV logger + LoRa transmitter (two-rate, post-landing off).
+
+HARDWARE / PINS (Teensy 4.1, all in config.h)
+---------------------------------------------
+  VN-200      Serial1  TX=1  RX=0           (configured to 230400 baud)
+  INA3221     Wire     SDA=18 SCL=19        (I2C0, addr 0x40)
+  BMP390      Wire1    SDA=17 SCL=16        (I2C1, addr 0x77)
+  RFM95W LoRa SPI0 (MOSI=11 MISO=12 SCK=13) CS=10 RST=9 DIO0=25
+  SD card     SPI1     MOSI=26 MISO=39 SCK=27 CS=38
+  Canard servo  pin 37   Airbrake servo pin 36   (both digital, 333 Hz PWM)
+  Cameras       pin 23 / pin 22 (active-LOW pulse)
+  Optocoupler   pin 41 (INPUT_PULLUP) — the link from the sequencer
+  Buzzer        pin 40        Status LEDs  29,30,31,32
+
+DEPENDENCIES (Arduino Library Manager + board cores)
+----------------------------------------------------
+  - Teensyduino (board core for Teensy 4.1)
+  - SdFat  by Bill Greiman — **v2.x** (the sketch uses SdSpiConfig / DEDICATED_SPI;
+    SdFat v1 or the built-in "SD" library will NOT compile)
+  - RadioHead (RH_RF95)
+  - Adafruit BMP3XX (+ Adafruit BusIO + Adafruit Unified Sensor)
+
+HOW THE CODE RUNS (nominal)
+---------------------------
+setup() runs once (~13 s; most of that is intentional: a 3 s USB-serial wait,
+the 2.5 s VN-200 boot, and ~8 s of LED/buzzer startup):
+  initHardware()      servos to neutral, cameras/LEDs/buzzer off, USB shell.
+  Serial.begin()      USB console (115200) for commands + diagnostics.
+  vnInitSerial()      open Serial1 @115200, then configure the VN-200:
+                        baud -> 230400, ASCII VNYMR @ 40 Hz (attitude, accel,
+                        gyro), binary GNSS group @ 5 Hz (fix/sats/lat/lon/alt/
+                        velNED), and Reg 30 to append the INS status word to
+                        VNYMR. (Open-loop config — verify on the bench.)
+  initSensors()       INA3221 + BMP390.
+  initLoRa()          RFM95W @ 869.525 MHz, BW250/SF7/CR4-5, 20 dBm (100 mW).
+  initSD()            open/create LOG.CSV, pre-allocate a 32 MB contiguous chain
+                        (power-fail protection), write the header row.
+  ledStartupSequence() LED cascade + buzzer (visual/audible "alive").
+
+loop() runs forever. Every iteration it drains the VN-200 UART
+(vnReadSerial) and services the USB shell (handleSerial) so nothing backs up.
+A FIXED-RATE 40 Hz tick (LOOP_TICK_MS = 25) then does, in order:
+  1. read the optocoupler level
+  2. sensorsRead()      INA3221 (V/I x3) + ONE BMP390 conversion (temp+pressure).
+                        Altitude is NOT computed here — it is derived on the
+                        ground from pressure.
+  3. vnRateUpdate()     per-second VN rate counters AND the freshness watchdog:
+                        if no valid VN frame for VN_STALE_MS, clears vnOK.
+  4. flightSMUpdate()   advances the flight state machine (see below).
+  5. canardUpdate()     LQI roll control — active only in FLIGHT, after a 4 s
+                        settle, and while vnOK is true; otherwise holds neutral.
+  6. airbrakeUpdate()   time-table — active only in FLIGHT; neutral otherwise.
+  7. sdLog()            one CSV row at the full 40 Hz (the authoritative record).
+  8. loraTransmit()     downlink (rate depends on flight phase — see below).
+
+FLIGHT STATE MACHINE (flight_sm.ino) — driven by the opto line
+--------------------------------------------------------------
+At boot a sync gate waits ~500 ms for the opto level to settle, then SEEDS the
+state from it (so a sequencer that booted first doesn't false-arm the OBC).
+Transitions (each debounced 3 ticks = 75 ms):
+  UNARMED   --opto HIGH-->  ARMED       (sequencer armed: jack inserted)
+  ARMED     --opto LOW -->  FLIGHT      (launch: jack pulled)  -> flightStartMs
+  FLIGHT    --opto HIGH-->  PARACHUTE   (sequencer deployed the chute)
+  PARACHUTE --|accel|~=g for 2 s-->  TOUCHDOWN
+TOUCHDOWN stamps touchdownMs (used to switch the radio off later).
+
+CONTROL LOOPS
+-------------
+  Canard (canard.ino): from FLIGHT + CANARD_FLIGHT_DELAY_MS (4 s) it drives the
+    unwrapped roll to CANARD_ROLL_TARGET_DEG (90 deg) with an LQI law, gains
+    scheduled by VN-200 velocity (GAIN_SCHED_V1/V2). Travel clamped to
+    +/-CANARD_ANGLE_MAX_DEG. Neutral whenever not active or if the INS is stale.
+  Airbrake (airbrake.ino): a time-from-launch table (AIRBRAKE_TABLE) opens the
+    brakes during coast and RETRACTS them by ~6.5 s — before the sequencer's
+    parachute window (T1 ~= 7.2 s) so the brakes are flush at deploy. Forced
+    closed the moment the OBC leaves FLIGHT.
+
+TELEMETRY (telemetry.ino)
+-------------------------
+  LoRa: 56-byte LoRaFrame, raw sensor data only (the ground derives all
+    analytics). Two cadences: UNARMED = LORA_TX_MS_IDLE (2000 ms, ~0.5 Hz)
+    health heartbeat; ARMED and beyond = LORA_TX_MS (700 ms, ~1.43 Hz, ~8% duty).
+    TELEM_OFF_AFTER_TD_MS (2 min) after touchdown the radio is put to SLEEP to
+    save battery for recovery.
+  SD: LOG.CSV at the full 40 Hz, directory entry synced every SD_SYNC_ROWS.
+    Low-battery (EMA-filtered) trips a clean truncate+close. Pull it after flight
+    with ../extract_log.py (SD card or the serial SIZE/DUMP/LIST commands).
+
+USB SERIAL COMMANDS (handleSerial, 115200)
+------------------------------------------
+  c1 / c2  pulse camera 1 / 2     bz  buzzer test
+  SIZE     print LOG.CSV size     DUMP  stream LOG.CSV (used by extract_log.py)
+  LIST     list SD files
+
+TUNE BEFORE FLIGHT  (search for the "FLIGHT TUNABLES" banner in config.h)
+------------------------------------------------------------------------
+  config.h:   CANARD_PULSE_NEUTRAL (bench), AIRBRAKE_PULSE_CLOSED/OPEN (bench),
+              CANARD_ROLL_TARGET_DEG, CANARD_ANGLE_MAX_DEG, GAIN_SCHED_V1/V2,
+              TOUCHDOWN_*, LORA_*, TELEM_OFF_AFTER_TD_MS, LOW_BATT_SHUTDOWN_V.
+  canard.ino: LQR_GAINS[][]  (placeholder — replace with your model's gains)
+  airbrake.ino: AIRBRAKE_TABLE[]  (placeholder — from your trajectory sim)
+
+See ../GUIDE.md for the system-level overview and the full flight sequence.

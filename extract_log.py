@@ -39,7 +39,7 @@ EXPECTED_HEADER = [
     "t_ms", "CAM1", "CAM2", "BUZZER", "opto_high",
     "canard_deg", "airbrake_deg",
     "CH1_bus_V", "CH1_cur_mA", "CH2_bus_V", "CH2_cur_mA", "CH3_bus_V", "CH3_cur_mA",
-    "temp_C", "pressure_hPa", "altitude_m",
+    "temp_C", "pressure_hPa",
     "ins_mode", "yaw", "pitch", "roll", "gyroX", "gyroY", "gyroZ",
     "gnssFix", "numSats", "vn_lat", "vn_lon", "vn_alt", "velN", "velE", "velD",
     "vnAsciiHz", "vnBinHz",
@@ -203,8 +203,13 @@ def summarize(path):
     t0, t_end = fval(rows[0], "t_ms"), fval(rows[-1], "t_ms")
     dur = (t_end - t0) / 1000.0
 
-    alts_baro = [fval(r, "altitude_m") for r in rows]
-    alts_baro = [a for a in alts_baro if not math.isnan(a)]
+    # Baro altitude is derived here (post-processing, ground side) from the logged
+    # raw pressure — the firmware no longer computes it on-board. Uses ISA standard
+    # sea-level pressure; substitute the launch-site QNH for absolute MSL altitude.
+    def baro_alt(p_hPa):
+        return 44330.0 * (1.0 - (p_hPa / 1013.25) ** 0.1903)
+    alts_baro = [baro_alt(fval(r, "pressure_hPa")) for r in rows
+                 if not math.isnan(fval(r, "pressure_hPa")) and fval(r, "pressure_hPa") > 0]
     max_alt_baro = max(alts_baro) if alts_baro else float("nan")
 
     alts_gps = [fval(r, "vn_alt") for r in rows if fval(r, "gnssFix") >= 3]

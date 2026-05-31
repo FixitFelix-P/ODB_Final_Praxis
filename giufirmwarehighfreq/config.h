@@ -17,7 +17,6 @@
 //             LQR gains  →  canard.ino   LQR_GAINS[][]
 //   AIRBRAKE  schedule   →  airbrake.ino AIRBRAKE_TABLE[]   (from your sim)
 //   RECOVERY  TOUCHDOWN_* below.  Chute timeline + baro apogee → sequencer.h
-//   BARO      SEA_LEVEL_HPA .............. launch-site QNH (logged altitude)
 //   POWER     LOW_BATT_SHUTDOWN_V, SHUNT_OHMS
 //   RADIO     LORA_FREQ_MHZ / _TX_POWER_DBM / _TX_MS / _TX_MS_IDLE
 //   TELEM     TELEM_OFF_AFTER_TD_MS ...... downlink auto-off after touchdown
@@ -30,7 +29,8 @@
 #define INA3221_REG_CH1_SHUNT 0x01
 #define INA3221_REG_CH1_BUS   0x02
 #define SHUNT_OHMS            0.1f      // ⚙ INA3221 shunt resistor (ohms)
-#define SEA_LEVEL_HPA         1013.25f  // ⚙ launch-site QNH for logged baro altitude
+// (Baro altitude is derived on the ground from streamed/logged pressure, not on
+//  the OBC — the launch-site QNH is set in the dashboard / extract_log.py.)
 
 // ── Pins ──────────────────────────────────────────────────────
 #define CAM1_PIN        23
