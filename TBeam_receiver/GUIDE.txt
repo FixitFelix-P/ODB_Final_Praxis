@@ -22,7 +22,7 @@ Dependencies: ESP32 board core, RadioHead (RH_RF95).
 How the code runs (nominal):
   setup():  enable AXP192 LDO2/LDO3/DCDC1 (power LoRa + peripherals), start SPI,
             hardware-reset the SX1276, rf95.init(), then set the modem to match
-            the OBC EXACTLY: 869.525 MHz, BW250/CR4-5/SF7, 20 dBm. Then listen.
+            the OBC EXACTLY: 869.525 MHz, BW500/CR4-5/SF7, 20 dBm. Then listen.
   loop():   if a packet is available, recv() it; if its length == sizeof(LoRaFrame)
             (56 B) decode and print the fields as labelled lines (frame/flags/
             INS/BMP/INA/ATT/GYRO/ACCEL/GNSS/VEL) plus RSSI/SNR; otherwise print

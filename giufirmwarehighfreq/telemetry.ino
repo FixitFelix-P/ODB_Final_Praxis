@@ -141,8 +141,8 @@ void initLoRa() {
   digitalWrite(LORA_RST, LOW);  delay(10);
   digitalWrite(LORA_RST, HIGH); delay(10);
   if (rf95.init()) {
-    // BW250/CR4-5/SF7 (custom — RadioHead has no BW250 preset) so the occupied
-    // bandwidth fits inside the 869.4–869.65 MHz high-power sub-band.
+    // BW500/CR4-5/SF7 (custom — RadioHead has no preset). ~500 kHz wide channel
+    // (controlled-site config — see the band note in config.h).
     RH_RF95::ModemConfig cfg = { LORA_MODEM_REG_1D, LORA_MODEM_REG_1E, LORA_MODEM_REG_26 };
     rf95.setModemRegisters(&cfg);
     rf95.setFrequency(LORA_FREQ_MHZ);

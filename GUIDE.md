@@ -57,7 +57,7 @@ compile and upload each to its target board.
 Notes:
 - **SdFat must be v2.x** (the OBC uses `SdSpiConfig`/`DEDICATED_SPI`). v1 / the
   built-in `SD` library will not compile.
-- The OBC and receiver LoRa settings **must match** (`869.525 MHz`, BW250/SF7,
+- The OBC and receiver LoRa settings **must match** (`869.525 MHz`, BW500/SF7,
   20 dBm). Change one → change both.
 - Do **not** flash `archive/GIU_firmware/` — it is the superseded legacy build.
 
@@ -91,7 +91,7 @@ fixed-rate control tick (sensors → state machine → control → SD log → te
 
 ### Phase 0 — Power-on / boot (on the pad)
 - **Sequencer** boots (~2 s): LED self-test, → `STANDBY` unarmed, **opto LOW**,
-  servo to NEUTRAL, State LED blinking. (By design it powers up before the OBC.)
+  servo OPEN (door open), State LED blinking. (By design it powers up before the OBC.)
 - **OBC** boots (~13 s: USB-serial wait + VN-200 config + LED/buzzer). A boot-sync
   gate reads the opto level for ~500 ms and seeds the state from it (LOW →
   `FS_UNARMED`). Then the **40 Hz loop starts**: sensors, VN-200, SD logging, and
@@ -108,7 +108,7 @@ fixed-rate control tick (sensors → state machine → control → SD log → te
 - **Sequencer**: clean-slate re-arm — servo → **LOCK** (door shut), `is_armed`,
   **opto → HIGH**, State LED steady.
 - **OBC**: opto rising edge → `FS_ARMED`. Telemetry switches to **full rate
-  (1.43 Hz)**. Canard/airbrake still inactive.
+  (20 Hz)**. Canard/airbrake still inactive.
 - **Ground**: phase shows **ARMED**; full-rate telemetry.
 
 ### Phase 3 — Launch  *(operator pulls the jack)*
@@ -122,7 +122,7 @@ fixed-rate control tick (sensors → state machine → control → SD log → te
 - **OBC** 40 Hz loop, all systems live: VN-200 attitude/accel/gyro/GPS →
   **canard LQI** rolls the vehicle to the target from T+4 s (gated on fresh INS),
   **airbrakes** follow the time table (open after burnout, **retract by ~6.5 s**),
-  SD at 40 Hz, LoRa at 1.43 Hz.
+  SD at 40 Hz, LoRa at 20 Hz.
 - **Sequencer**: `FLIGHT`, door LOCKED, sampling baro at 10 Hz; the **apogee
   detector is armed inside the window [T1≈7.2 s, Tnom=9 s]**.
 - **Ground**: live attitude (3D rocket), thrust overlay vs the motor curve,

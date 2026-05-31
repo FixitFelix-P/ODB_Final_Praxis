@@ -82,21 +82,21 @@
 #define AIRBRAKE_ANGLE_MAX_DEG    30  // "full deployment" reference for the table
 
 // ── LoRa ──────────────────────────────────────────────────────
-// Band choice: the EU 869.4–869.65 MHz sub-band allows up to 500 mW ERP at
-// 10% duty cycle — far better for a downlink than the 25 mW / 1% general band.
-// The RFM95W maxes out at +20 dBm (100 mW), well under the 500 mW cap.
-//   • Centre 869.525 MHz (middle of the 250 kHz sub-band).
-//   • BW250 keeps the occupied bandwidth inside 869.4–869.65 (BW500 would spill
-//     out of the high-power allocation, so it is NOT usable here).
-//   • SF7/CR4-5 → ~51 ms airtime for the 50 B frame; at LORA_TX_MS=700 that is
-//     ~7.3% duty, safely under the 10% limit. (See initLoRa() for the registers.)
+// Carrier 869.525 MHz, 20 dBm (100 mW conducted), BW500 / SF7 / CR4-5.
+//   • At BW500 the signal occupies ~500 kHz: 869.525 MHz ± 250 kHz, i.e.
+//     ~869.275 – 869.775 MHz. That is WIDER than the 250 kHz 869.4–869.65 MHz
+//     high-power sub-band, so it spills into the neighbouring allocations —
+//     ⚠ a CONTROLLED / LICENSED test site ONLY (also exceeds the 10% duty limit).
+//   • For EU-legal operation: use BW250 (LORA_MODEM_REG_1D = 0x82) so the channel
+//     fits inside 869.4–869.65, and set LORA_TX_MS >= 560 (<=10% duty).
+//   • SF7/CR4-5 → ~28 ms airtime for the 56 B frame (transmit rate = LORA_TX_MS).
 #define LORA_CS            10
 #define LORA_RST            9
 #define LORA_DIO0          25
-#define LORA_FREQ_MHZ      869.525   // centre of the 869.4–869.65 MHz hi-power band
-#define LORA_TX_POWER_DBM  20        // 100 mW (RFM95W max) — << 500 mW band limit
-// SX1276 RegModemConfig1/2/3 for BW250 / CR4-5 / SF7, explicit header, CRC on.
-#define LORA_MODEM_REG_1D  0x82
+#define LORA_FREQ_MHZ      869.525   // carrier centre (BW500 spans this ±250 kHz)
+#define LORA_TX_POWER_DBM  20        // 100 mW conducted (RFM95W max) at the PA output
+// SX1276 RegModemConfig1/2/3 for BW500 / CR4-5 / SF7, explicit header, CRC on.
+#define LORA_MODEM_REG_1D  0x92
 #define LORA_MODEM_REG_1E  0x74
 #define LORA_MODEM_REG_26  0x04
 
@@ -121,14 +121,12 @@
 
 // ── Timing ────────────────────────────────────────────────────
 #define LOOP_TICK_MS  25
-// LoRa cadence. Airtime is ~51 ms (BW250/SF7, 50 B frame) and must stay under the
-// 10% duty-cycle limit of the 869.4–869.65 MHz band (hard floor ≈ 513 ms).
-//   LORA_TX_MS      — ARMED and beyond: full-rate flight telemetry.
-//                     700 ms → ~1.43 Hz → ~7.3% duty.
-//   LORA_TX_MS_IDLE — UNARMED on the pad: slow health heartbeat (same frame,
-//                     sent less often). 2000 ms → 0.5 Hz → ~2.6% duty.
+// LoRa cadence (controlled-site config — see the BW500 caveat in the band block above).
+//   LORA_TX_MS      — ARMED and beyond: 50 ms → 20 Hz. Airtime ~28 ms (BW500/SF7,
+//                     56 B frame), so a send never overlaps the previous TX.
+//   LORA_TX_MS_IDLE — UNARMED on the pad: 2000 ms → 0.5 Hz health heartbeat.
 // Both modes send the identical frame, so the receiver needs no changes.
-#define LORA_TX_MS       700
+#define LORA_TX_MS       50
 #define LORA_TX_MS_IDLE  2000
 
 // Shut the LoRa downlink off this long after a CONFIRMED touchdown, to conserve

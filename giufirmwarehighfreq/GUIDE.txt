@@ -53,7 +53,7 @@ the 2.5 s VN-200 boot, and ~8 s of LED/buzzer startup):
                         velNED), and Reg 30 to append the INS status word to
                         VNYMR. (Open-loop config — verify on the bench.)
   initSensors()       INA3221 + BMP390.
-  initLoRa()          RFM95W @ 869.525 MHz, BW250/SF7/CR4-5, 20 dBm (100 mW).
+  initLoRa()          RFM95W @ 869.525 MHz, BW500/SF7/CR4-5, 20 dBm (100 mW).
   initSD()            open/create LOG.CSV, pre-allocate a 32 MB contiguous chain
                         (power-fail protection), write the header row.
   ledStartupSequence() LED cascade + buzzer (visual/audible "alive").
@@ -100,7 +100,8 @@ TELEMETRY (telemetry.ino)
 -------------------------
   LoRa: 56-byte LoRaFrame, raw sensor data only (the ground derives all
     analytics). Two cadences: UNARMED = LORA_TX_MS_IDLE (2000 ms, ~0.5 Hz)
-    health heartbeat; ARMED and beyond = LORA_TX_MS (700 ms, ~1.43 Hz, ~8% duty).
+    health heartbeat; ARMED and beyond = LORA_TX_MS (50 ms, 20 Hz at BW500).
+    Controlled/licensed site only (see the config.h band / duty-cycle note).
     TELEM_OFF_AFTER_TD_MS (2 min) after touchdown the radio is put to SLEEP to
     save battery for recovery.
   SD: LOG.CSV at the full 40 Hz, directory entry synced every SD_SYNC_ROWS.

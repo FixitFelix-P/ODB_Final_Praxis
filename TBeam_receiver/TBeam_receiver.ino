@@ -25,11 +25,11 @@
 #define LORA_MOSI  27
 
 // ── Must match transmitter (giufirmwarehighfreq.ino) ──────────
-// 869.525 MHz, BW250/CR4-5/SF7 — fits the 869.4–869.65 MHz high-power sub-band.
+// 869.525 MHz, BW500/CR4-5/SF7 (controlled-site config; ~500 kHz wide channel).
 #define LORA_FREQ_MHZ      869.525
 #define LORA_TX_POWER_DBM  20
-// SX1276 RegModemConfig1/2/3 for BW250 / CR4-5 / SF7 (RadioHead has no preset).
-#define LORA_MODEM_REG_1D  0x82
+// SX1276 RegModemConfig1/2/3 for BW500 / CR4-5 / SF7 (RadioHead has no preset).
+#define LORA_MODEM_REG_1D  0x92
 #define LORA_MODEM_REG_1E  0x74
 #define LORA_MODEM_REG_26  0x04
 
@@ -153,7 +153,7 @@ void setup() {
   rf95.setModemRegisters(&cfg);
   rf95.setFrequency(LORA_FREQ_MHZ);
   rf95.setTxPower(LORA_TX_POWER_DBM, false);   // PA_BOOST
-  Serial.printf("RFM95 ready — %.3f MHz, BW250/CR4-5/SF7, listening...\n",
+  Serial.printf("RFM95 ready — %.3f MHz, BW500/CR4-5/SF7, listening...\n",
                 LORA_FREQ_MHZ);
 }
 

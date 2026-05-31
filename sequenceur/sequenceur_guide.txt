@@ -39,7 +39,7 @@ sequencer::init() runs once:
         the door LOCKED, skip the LED self-test (minimise downtime).
       * NORMAL boot: wipe the in-flight flags, run the LED self-test, init the
         BMP390, then arm from the jack (jack IN -> LOCK + armed; jack OUT ->
-        NEUTRAL + unarmed STANDBY).
+        door OPEN + unarmed STANDBY).
 
 sequencer::tick() runs forever (a fast free loop; timing is by millis()):
   1. Debounce the jack and detect edges:

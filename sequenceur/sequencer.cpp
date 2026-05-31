@@ -449,7 +449,7 @@ void sequencer::init() {
     // also clean, then derive the arm state from the jack.
     if (eeprom_ready) clearFlightPersistence();
     if (jack_debounced) {                                    // jack OUT -> unarmed
-      servoWriteUs(sequencer::PIN_SERVO_PWM, sequencer::SERVO_NEUTRAL_PULSE_US);
+      servoWriteUs(sequencer::PIN_SERVO_PWM, sequencer::SERVO_DEPLOY_PULSE_US);  // door OPEN at standby
       sequencer_state = sequencer::State::STANDBY;
     } else {                                                 // jack IN  -> armed
       armAndReset();
